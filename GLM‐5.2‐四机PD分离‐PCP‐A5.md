@@ -1,8 +1,8 @@
 ```
 #!/bin/bash
 # GLM-5.2-W8A8C8-mxfp8 A5 2p2d launcher (prefill 走 PCP; 环境变量用 A5 原版)
-#   prefill (2p): [141.61.94.99](http://141.61.94.99/) / [141.61.94.103](http://141.61.94.103/)   tp4 x cp4 x pp4 (interleave PCP)
-#   decode  (2d): [141.61.94.107](http://141.61.94.107/) / [141.61.94.111](http://141.61.94.111/)   tp16 x dp4 (dp-attention)
+#   prefill (2p): 141.61.94.99 / 141.61.94.103   tp4 x cp4 x pp4 (interleave PCP)
+#   decode  (2d): 141.61.94.107 / 141.61.94.111   tp16 x dp4 (dp-attention)
 
 # ===== Cleanup =====
 unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY ASCEND_LAUNCH_BLOCKING
@@ -39,9 +39,9 @@ SERVED_MODEL_NAME=glm52
 export ASCEND_MF_TRANSFER_PROTOCOL="device_urma"
 
 # ===== Cluster Config =====
-P_IPS=("[141.61.94.99](http://141.61.94.99/)" "[141.61.94.103](http://141.61.94.103/)")
+P_IPS=("141.61.94.99" "141.61.94.103")
 P_IFS=("enp35s0f2" "enp35s0f2")
-D_IPS=("[141.61.94.107](http://141.61.94.107/)" "[141.61.94.111](http://141.61.94.111/)")
+D_IPS=("141.61.94.107" "141.61.94.111")
 D_IFS=("enp35s0f2" "enp35s0f2")
 P_NNODES=${#P_IPS[@]}
 D_NNODES=${#D_IPS[@]}
@@ -59,7 +59,7 @@ D_MASTER="${D_IPS[0]}"
 P_DIST_INIT="${P_MASTER}:5567"
 D_DIST_INIT="${D_MASTER}:5569"
 
-export ASCEND_MF_STORE_URL="tcp://[141.61.94.99:31001](http://141.61.94.99:31001/)"
+export ASCEND_MF_STORE_URL="tcp://141.61.94.99:31001"
 export ASCEND_MF_LOG_LEVEL=2
 
 LOCAL_HOST1=$(hostname -I | awk '{print $1}')
@@ -110,7 +110,6 @@ for i in "${!P_IPS[@]}"; do
       --deepep-mode normal \
       --disable-cuda-graph \
       --dtype bfloat16 \
-      --speculative-draft-model-quantization unquant \
       --speculative-algorithm NEXTN \
       --speculative-num-steps 1 \
       --speculative-eagle-topk 1 \
@@ -127,7 +126,7 @@ for i in "${!D_IPS[@]}"; do
     export DEEPEP_HCCL_BUFFSIZE=400          # A5 原值
     export SGLANG_ENABLE_SPEC_V2=1
     export SGLANG_ENABLE_OVERLAP_PLAN_STREAM=1
-    export SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK=16
+    export SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK=32
     echo "========================================"
     echo "Launching GLM5.2 Decode node ${i}"
     echo "node-rank=${i} dist-init=${D_DIST_INIT} tp=${D_TP_SIZE} dp=${D_DP_SIZE}"
@@ -154,14 +153,13 @@ for i in "${!D_IPS[@]}"; do
       --attention-backend ascend \
       --device npu \
       --watchdog-timeout 9000 \
-      --max-running-requests 384 \
+      --max-running-requests 128 \
       --mem-fraction-static 0.88 \
       --quantization modelslim \
       --moe-a2a-backend deepep \
       --deepep-mode low_latency \
-      --cuda-graph-max-bs-decode 12 \
+      --cuda-graph-max-bs-decode 8 \
       --tokenizer-worker-num 16 \
-      --speculative-draft-model-quantization unquant \
       --speculative-algorithm NEXTN \
       --speculative-num-steps 3 \
       --speculative-eagle-topk 1 \
@@ -182,5 +180,5 @@ exit 1
 #     --pd-disaggregation --policy cache_aware \
 #     --prefill http://141.61.94.99:8000/ 8995 \
 #     --decode http://141.61.94.107:8000/ \
-#     --host [141.61.94.99](http://141.61.94.99/) --port 6611
+#     --host 141.61.94.99 --port 6611
 ```
