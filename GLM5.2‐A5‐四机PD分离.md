@@ -1,4 +1,4 @@
-#!/bin/bash
+`#!/bin/bash
 
 # ===== Cleanup =====
 unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY ASCEND_LAUNCH_BLOCKING
@@ -254,3 +254,4 @@ exit 1
 #     --decode http://141.61.133.132:30000 \
 #     --host 141.61.133.130 --port 6611
 
+`
