@@ -1,3 +1,4 @@
+```
 #!/bin/bash
 
 # ===== Cleanup =====
@@ -75,3 +76,4 @@ python3 -m sglang.launch_server \
   --enable-cache-report \
   --hicache-ratio 2 \
   --hicache-write-policy write_through
+```
