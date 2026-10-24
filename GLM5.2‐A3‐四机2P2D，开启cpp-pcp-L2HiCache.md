@@ -155,7 +155,7 @@ do
             --speculative-eagle-topk 1 \
             --speculative-num-draft-tokens 4 \
             --enable-cache-report
-        2>&1 | tee "sglang_server_decode_${D_IPS[$i]}_$(date +%Y%m%d_%H%M%S).log"
+        2>&1 | tee "sglang_server_decode_${D_IP[$i]}_$(date +%Y%m%d_%H%M%S).log"
         break
     fi
 done
