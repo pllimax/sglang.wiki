@@ -1,0 +1,43 @@
+```
+[2026-10-23 19:42:27 PP3 ATTN_CP5 TP5 EP5] Prefill batch, #new-seq: 1, #new-token: 1, #cached-token: 0, token usage: 0.00, #running-req: 0, #queue-req: 0, #p
+ending-token: 0, #bootstrap-req: 0, #inflight-req: 1, #optimistic-req: 0, npu graph: False, input throughput (token/s): 0.02
+wait (multiprocessing/popen_fork.py:43)
+    join (multiprocessing/process.py:149)
+    run_data_parallel_controller_process (data_parallel_controller.py:851)
+    run (multiprocessing/process.py:108)
+    _bootstrap (multiprocessing/process.py:314)
+    _main (multiprocessing/spawn.py:135)
+    spawn_main (multiprocessing/spawn.py:122)
+    <module> (<string>:1)
+    0xffff990e7400 (libc.so.6)
+Thread 50954 (idle): "Thread-1 (_watchdog_thread)"
+    poll (libc.so.6)
+    poll (poll2.h:39)
+    select_poll_poll_impl (selectmodule.c:677)
+    select_poll_poll (selectmodule.c.h:229)
+    select (selectors.py:415)
+    _communicate (subprocess.py:2115)
+    communicate (subprocess.py:1209)
+    run (subprocess.py:550)
+    pyspy_dump_schedulers (utils/cudacore_pyspy_dump_utils.py:84)
+    _watchdog_once (utils/watchdog.py:152)
+    _watchdog_thread (utils/watchdog.py:127)
+    run (threading.py:1012)
+    _bootstrap_inner (threading.py:1075)
+    _bootstrap (threading.py:1032)
+    thread_run (libpython3.12.so.1.0)
+    0xffff991403c8 (libc.so.6)
+    0xffff991a9fdc (libc.so.6)
+Thread 50955 (idle): "Thread-2 (monitor)"
+    clock_nanosleep (libc.so.6)
+    time_sleep (libpython3.12.so.1.0)
+    monitor (cpu_monitor.py:21)
+    run (threading.py:1012)
+    _bootstrap_inner (threading.py:1075)
+    _bootstrap (threading.py:1032)
+    thread_run (libpython3.12.so.1.0)
+    0xffff991403c8 (libc.so.6)
+    0xffff991a9fdc (libc.so.6)
+
+[2026-10-23 19:43:43] DataParallelController watchdog timeout (self.watchdog_timeout=300, self.soft=True)
+```
