@@ -347,7 +347,7 @@ checkout(固定 SHA) → [health check] → [npu-smi] → 安装依赖
 │   └── registered/<hw>/**/test_*.py          # 用例：文件顶部一行注册
 ├── python/<pkg>/test/ci/
 │   ├── ci_register.py                        # 注册 API + AST 解析 + LPT
-│   └── ci_utils.py                            # 执行器：超时/重试/汇总/TIMINGS
+│   └── ci_utils.py                           # 执行器：超时/重试/汇总/TIMINGS
 └── .github/
     ├── actions/check-pr-test-health/         # 跨 job fast-fail
     └── workflows/
