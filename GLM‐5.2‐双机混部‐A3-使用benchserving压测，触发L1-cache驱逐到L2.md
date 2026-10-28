@@ -116,8 +116,6 @@ python3 -m sglang.launch_server \
     --enable-cache-report \
     --hicache-ratio 2 \
     --hicache-write-policy write_through \
-    --hicache-storage-backend npu_memcache \
-    --hicache-storage-backend-extra-config '{"meta_service_url":"tcp://127.0.0.1:5000", "config_store_url":"tcp://127.0.0.1:6000", "log_level":"info", "world_size":256, "protocol": "device_sdma", "dram_size": "1GB"}'
 ```
 benchserving压测脚本：
 ```
