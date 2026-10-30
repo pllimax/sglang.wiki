@@ -159,3 +159,7 @@ done
 
 exit 1
 ```
+ais_bench测试命令
+```
+python3 aisbench_test.py --input_len 131072 --output_len 1024 --data_num 256 --concurrency 64 --dataset_type prefix_cache --repeat_rate 0.9 --prefix_test
+```
