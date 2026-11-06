@@ -401,6 +401,7 @@ SHAREGPT_PATH=/path/to/x.json ./bench_l2_once.sh base    # 覆盖数据集路径
 
 ```bash
 #!/bin/bash
+#!/bin/bash
 # ============================================================================
 # L2 单负载压测 + TTFT 汇总判定（手动服务管理版，离线 ShareGPT_V3 数据集）
 #
@@ -626,8 +627,8 @@ PYEOF
     fi
 done
 
-# 本场景统计: 平均值 + 中位数
-python3 - "${SCENARIO}" "${OK_RUNS}" "${TTFTS}" <<'PYEOF'
+# 本场景统计: 平均值 + 中位数 (${TTFTS} 不加引号, 按空格拆成多个参数传入)
+python3 - "${SCENARIO}" "${OK_RUNS}" ${TTFTS} <<'PYEOF'
 import statistics, sys
 s, ok, toks = sys.argv[1], int(sys.argv[2]), [float(x) for x in sys.argv[3:] if x != "None"]
 if not toks:
