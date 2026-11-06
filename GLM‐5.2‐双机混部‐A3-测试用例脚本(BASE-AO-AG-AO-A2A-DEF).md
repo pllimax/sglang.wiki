@@ -1,5 +1,7 @@
 # GLM‑5.2‑双机混部‑A3-测试用例脚本(BASE/AO-AG/AO-A2A/DEF)
 
+> **2026-11-06 更新**：被测模型切换为 **GLM-5.3-w8a8**（`Eco-Tech/GLM-5.3-w8a8`），服务运行日志统一重定向到脚本所在目录；拉起参数已做冲突复查（dp/tp、cuda-graph bs、dispatch token 上限均无冲突）。
+
 基于《GLM‑5.2‑双机混部‑A3-使用benchserving压测，触发L1-cache驱逐到L2》的服务拉起脚本，衍生出四个测试场景的拉起脚本与精度/性能测试命令。
 
 > 对 wiki 原脚本的修复：
@@ -24,17 +26,21 @@
 
 ## 一、服务拉起脚本
 
-保存为 `launch_glm52_mix.sh`，两台节点均执行同一命令，node-rank 自动探测。
+保存为 `launch_glm53_mix.sh`，两台节点均执行同一命令，node-rank 自动探测。
 
 ```bash
 #!/bin/bash
-# GLM-5.2 双机混部服务拉起脚本
-# 用法: ./launch_glm52_mix.sh base|ag|a2a|def
+# GLM-5.3-w8a8 双机混部服务拉起脚本
+# 用法: ./launch_glm53_mix.sh base|ag|a2a|def
 set -e
+set -o pipefail
 
 SCENARIO="${1:?usage: $0 base|ag|a2a|def}"
+# 运行日志重定向到脚本所在目录
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOG_FILE="${SCRIPT_DIR}/server_${SCENARIO}.log"
 SERVER_PORT=6677
-MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.2-w8a8}"
+MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
 NODE_IPS=(
   "192.168.0.1"
   "192.168.0.2"
@@ -116,9 +122,10 @@ echo "moe args        : ${MOE_ARGS}"
 echo "node-rank       : ${NODE_RANK}"
 echo "dist-init-addr  : ${DIST_INIT_ADDR}"
 echo "HCCL/GLOO NIC   : ${NIC_NAME}"
+echo "log file        : ${LOG_FILE}"
 echo "========================================"
 
-# ========================= 启动 sglang 服务 =========================
+# ========================= 启动 sglang 服务（日志 tee 到脚本所在目录） =========================
 eval python3 -m sglang.launch_server \
     --trust-remote-code \
     --model "${MODEL_PATH}" \
@@ -135,7 +142,7 @@ eval python3 -m sglang.launch_server \
     --max-prefill-tokens 280000 \
     --mem-fraction-static 0.76 \
     --context-length 135000 \
-    --served-model-name glm-5.2-w8a8 \
+    --served-model-name glm-5.3-w8a8 \
     --cuda-graph-max-bs-decode 4 \
     --max-running-requests 32 \
     --quantization modelslim \
@@ -155,37 +162,38 @@ eval python3 -m sglang.launch_server \
     --hicache-io-backend kernel_ascend \
     --enable-cache-report \
     --hicache-ratio 2 \
-    --hicache-write-policy write_through
+    --hicache-write-policy write_through \
+    2>&1 | tee "${LOG_FILE}"
 ```
 
 启动方式：
 
 ```bash
-chmod +x launch_glm52_mix.sh
+chmod +x launch_glm53_mix.sh
 # 节点1、节点2 均执行（同一场景参数）：
-./launch_glm52_mix.sh base   # 或 ag / a2a / def
+./launch_glm53_mix.sh base   # 或 ag / a2a / def
 ```
 
-> 注：`ag`/`a2a` 场景下 `DEEPEP_*` 环境变量不生效（仅 DeepEP 使用），保留以保证四组公共环境一致；`--hicache-*` 为 A3 场景公共配置，四组不变。
+> 注：服务日志通过 `tee` 同时输出到终端和 `${SCRIPT_DIR}/server_${SCENARIO}.log`（四个场景各一份，互不覆盖）；`set -o pipefail` 保证服务异常退出时脚本退出码非 0。`ag`/`a2a` 场景下 `DEEPEP_*` 环境变量不生效（仅 DeepEP 使用），保留以保证四组公共环境一致；`--hicache-*` 为 A3 场景公共配置，四组不变。
 
 ---
 
 ## 二、启动后 resolved 配置检查（每组必做）
 
-服务 ready 后检查日志，确认实际命中的后端与配置：
+服务 ready 后检查日志（脚本所在目录下 `server_${SCENARIO}.log`），确认实际命中的后端与配置：
 
 ```bash
 # BASE-01: 确认 deepep + auto（Prefill normal / Decode low_latency）
-grep -E "moe_a2a_backend|deepep_mode" server.log
+grep -E "moe_a2a_backend|deepep_mode" server_base.log
 
 # AO-AG-01: 确认 prefill=allgather, decode=low_latency, ll_dispatch_alg=fullmesh_v1, ll_combine_alg=""
-grep "ascend_ops MoE backend enabled" server.log
+grep "ascend_ops MoE backend enabled" server_ag.log
 
 # AO-A2A-01: 同上，且确认 prefill=alltoallv（全默认）
-grep "ascend_ops MoE backend enabled" server.log
+grep "ascend_ops MoE backend enabled" server_a2a.log
 
 # DEF-01: 确认 moe_a2a_backend=none，未出现 ascend_ops/deepep dispatcher
-grep -E "moe_a2a_backend" server.log
+grep -E "moe_a2a_backend" server_def.log
 ```
 
 ---
@@ -200,7 +208,7 @@ unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 SCENARIO=${SCENARIO:-base}
 
 evalscope eval \
-  --model glm-5.2-w8a8 \
+  --model glm-5.3-w8a8 \
   --api-url http://127.0.0.1:6677/v1/chat/completions \
   --eval-type openai_api \
   --datasets gpqa_diamond \
@@ -226,7 +234,7 @@ evalscope eval \
 # GSP 压测：验证 L1(GPU HBM) -> L2(Host DRAM, HiCache) 驱逐/回取
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
-MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.2-w8a8}"
+MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
 RUNS="${RUNS:-3}"
 SCENARIO="${SCENARIO:-base}"
 
@@ -270,7 +278,7 @@ unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
 
 SCENARIO="${1:?scenario}"
 LOAD="${2:?L1|L2|L3|D1}"
-MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.2-w8a8}"
+MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
 RUNS=3
 PORT=6677
 
@@ -289,7 +297,7 @@ for i in $(seq 1 $RUNS); do
     --port ${PORT} \
     --backend sglang \
     --model ${MODEL_PATH} \
-    --served-model-name glm-5.2-w8a8 \
+    --served-model-name glm-5.3-w8a8 \
     --dataset-name random \
     --random-range-ratio 0 \
     --random-input-len ${INPUT_LEN} \
@@ -340,7 +348,7 @@ curl -s http://127.0.0.1:6677/stop_profile
 
 | 场景 | 拉起命令 | 精度 | 性能 | 特殊检查 |
 |---|---|---|---|---|
-| BASE-01 | `./launch_glm52_mix.sh base` | GPQA | GSP + L1/L2/L3 + D1 profile | deepep_mode auto→normal/low_latency |
-| AO-AG-01 | `./launch_glm52_mix.sh ag` | GPQA | GSP + L1/L2/L3 | 日志确认 prefill=allgather + 默认值 4 字段 |
-| AO-A2A-01 | `./launch_glm52_mix.sh a2a` | GPQA | GSP + L1/L2/L3 + D1 profile | 日志确认全默认配置；D&C v2 算子命中 |
-| DEF-01 | `./launch_glm52_mix.sh def` | GPQA | 可选 GSP（不参与对比） | resolved backend=none |
+| BASE-01 | `./launch_glm53_mix.sh base` | GPQA | GSP + L1/L2/L3 + D1 profile | deepep_mode auto→normal/low_latency |
+| AO-AG-01 | `./launch_glm53_mix.sh ag` | GPQA | GSP + L1/L2/L3 | 日志确认 prefill=allgather + 默认值 4 字段 |
+| AO-A2A-01 | `./launch_glm53_mix.sh a2a` | GPQA | GSP + L1/L2/L3 + D1 profile | 日志确认全默认配置；D&C v2 算子命中 |
+| DEF-01 | `./launch_glm53_mix.sh def` | GPQA | 可选 GSP（不参与对比） | resolved backend=none |
