@@ -271,43 +271,72 @@ done
 
 保存为 `bench_ttft.sh`：
 
-```bash
-#!/bin/bash
+```#!/bin/bash
 # 用法: ./bench_ttft.sh <scenario> <load>   load ∈ L1|L2|L3|D1
+set -euo pipefail
 unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+
+# 压测端不访问外网：避免 bench 内部任何 HF 数据集探测触发 DNS 重试
+export HF_HUB_OFFLINE=1
+export HF_DATASETS_OFFLINE=1
 
 SCENARIO="${1:?scenario}"
 LOAD="${2:?L1|L2|L3|D1}"
-MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
-RUNS=3
-PORT=6677
+MODEL_PATH="${MODEL_PATH:-/home/weights/GLM-5.3-w8a8}"
+SERVER_HOST="${SERVER_HOST:-61.47.19.70}"
+PORT="${PORT:-6677}"
+RUNS="${RUNS:-3}"
+WARMUP="${WARMUP:-0}"
+
+# 若 bench 确实必须用 sharegpt，把预下载的本地文件路径填进来
+SHAREGPT_FILE="${SHAREGPT_FILE:-/home/l30056268/data/ShareGPT_V3_unfiltered_cleaned_split.json}"
 
 case "$LOAD" in
-  L1) INPUT_LEN=4096; CONC=1;  PROMPTS=64 ;;
+  L1) INPUT_LEN=4096; CONC=1;  PROMPTS=64  ;;
   L2) INPUT_LEN=4096; CONC=16; PROMPTS=256 ;;
   L3) INPUT_LEN=8192; CONC=32; PROMPTS=256 ;;
   D1) INPUT_LEN=128;  CONC=16; PROMPTS=256 ;;
   *) echo "unknown load: $LOAD"; exit 1 ;;
 esac
 
-for i in $(seq 1 $RUNS); do
+DATASET_NAME="${DATASET_NAME:-random}"
+DATASET_ARGS=(--dataset-name "$DATASET_NAME")
+if [[ "$DATASET_NAME" == "random" ]]; then
+  DATASET_ARGS+=(--random-range-ratio 0)
+fi
+
+# bench 内部会无条件拉 ShareGPT，用本地路径短路掉这个下载
+if [[ -n "$SHAREGPT_FILE" ]]; then
+  if [[ ! -f "$SHAREGPT_FILE" ]]; then
+    echo "ERROR: SHAREGPT_FILE not found: $SHAREGPT_FILE"
+    exit 1
+  fi
+  DATASET_ARGS+=(--dataset-path "$SHAREGPT_FILE")
+fi
+
+# 先确认服务真的可用，避免 ready 检查的假阳性
+if ! curl -sf --max-time 10 "http://${SERVER_HOST}:${PORT}/v1/models" >/dev/null; then
+  echo "ERROR: ${SERVER_HOST}:${PORT}/v1/models 不可用"
+  exit 1
+fi
+
+for i in $(seq 1 "$RUNS"); do
   echo "=========== ${SCENARIO}-${LOAD} RUN ${i}/${RUNS} ==========="
   python3 -m sglang.benchmark.serving \
-    --host 127.0.0.1 \
-    --port ${PORT} \
+    --host "${SERVER_HOST}" \
+    --port "${PORT}" \
     --backend sglang \
-    --model ${MODEL_PATH} \
+    --model "${MODEL_PATH}" \
     --served-model-name glm-5.3-w8a8 \
-    --dataset-name random \
-    --random-range-ratio 0 \
-    --random-input-len ${INPUT_LEN} \
+    "${DATASET_ARGS[@]}" \
+    --random-input-len "${INPUT_LEN}" \
     --random-output-len 128 \
-    --num-prompts ${PROMPTS} \
-    --max-concurrency ${CONC} \
+    --num-prompts "${PROMPTS}" \
+    --max-concurrency "${CONC}" \
     --request-rate inf \
     --seed 42 \
-    --warmup-requests 8 \
-    --output-file ./result_${SCENARIO}_${LOAD}_run${i}.json
+    --warmup-requests "${WARMUP}" \
+    --output-file "./result_${SCENARIO}_${LOAD}_run${i}.json"
 done
 ```
 
