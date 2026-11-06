@@ -314,6 +314,11 @@ if [[ -n "$SHAREGPT_FILE" ]]; then
   DATASET_ARGS+=(--dataset-path "$SHAREGPT_FILE")
 fi
 
+# sharegpt 模式下固定输出长度为 128 token（与 4.2.1 bench_l2_once.sh 口径一致）
+if [[ "$DATASET_NAME" == "sharegpt" ]]; then
+  DATASET_ARGS+=(--sharegpt-output-len 128)
+fi
+
 # 先确认服务真的可用，避免 ready 检查的假阳性
 if ! curl -sf --max-time 10 "http://${SERVER_HOST}:${PORT}/v1/models" >/dev/null; then
   echo "ERROR: ${SERVER_HOST}:${PORT}/v1/models 不可用"
@@ -364,7 +369,7 @@ export SHAREGPT_FILE=/home/l30056268/data/ShareGPT_V3_unfiltered_cleaned_split.j
 ./bench_ttft.sh base L2
 ```
 
-说明：`sharegpt` 模式下 `--random-input-len/--random-output-len` 不生效，输入长度按 ShareGPT 自然分布采样、输出长度为对话 completion 原生长度；如需固定输出长度可在 `bench_ttft.sh` 中追加 `--sharegpt-output-len 128`。`HF_HUB_OFFLINE=1/HF_DATASETS_OFFLINE=1` 已在脚本中内置；`DATASET_NAME=random`（默认）保持原有随机定长负载用法不变。
+说明：`sharegpt` 模式下 `--random-input-len/--random-output-len` 不生效，输入长度按 ShareGPT 自然分布采样；脚本已自动追加 `--sharegpt-output-len 128` 固定输出长度（与 4.2.1 `bench_l2_once.sh` 判定口径一致）。`HF_HUB_OFFLINE=1/HF_DATASETS_OFFLINE=1` 已在脚本中内置；`DATASET_NAME=random`（默认）保持原有随机定长负载用法不变。
 
 ### 4.2.1 手动切服务 + 一键 L2 压测与判定（`bench_l2_once.sh`）
 
