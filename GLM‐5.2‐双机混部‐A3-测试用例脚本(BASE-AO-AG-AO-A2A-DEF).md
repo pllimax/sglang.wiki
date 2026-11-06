@@ -1,6 +1,7 @@
 # GLM‑5.2‑双机混部‑A3-测试用例脚本(BASE/AO-AG/AO-A2A/DEF)
 
 > **2026-11-06 更新**：被测模型切换为 **GLM-5.3-w8a8**（`Eco-Tech/GLM-5.3-w8a8`），服务运行日志统一重定向到脚本所在目录；拉起参数已做冲突复查（dp/tp、cuda-graph bs、dispatch token 上限均无冲突）。
+> 切换模型时**必须删除** `--speculative-draft-model-quantization unquant`：GLM-5.3-w8a8 checkpoint 的 MTP 层为 W8A8_DYNAMIC 量化权重（带 `weight_scale`/`weight_offset`），显式指定 `unquant` 会导致 draft 按无量化构建，加载时 `KeyError: ...shared_experts.gate_up_proj.weight_offset` 崩溃。删除后 draft 默认继承 `--quantization modelslim`。
 
 基于《GLM‑5.2‑双机混部‑A3-使用benchserving压测，触发L1-cache驱逐到L2》的服务拉起脚本，衍生出四个测试场景的拉起脚本与精度/性能测试命令。
 
@@ -156,7 +157,6 @@ eval python3 -m sglang.launch_server \
     --speculative-num-steps 3 \
     --speculative-eagle-topk 1 \
     --speculative-num-draft-tokens 4 \
-    --speculative-draft-model-quantization unquant \
     --dist-init-addr "${DIST_INIT_ADDR}" \
     --enable-hierarchical-cache \
     --hicache-io-backend kernel_ascend \
