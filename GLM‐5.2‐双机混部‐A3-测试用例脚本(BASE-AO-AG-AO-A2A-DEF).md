@@ -356,179 +356,88 @@ TTFT 收益计算（需求 1、2 主验收，L2 为准，取 3 轮中位数）�
 TTFT_Gain = (Mean_TTFT_base − Mean_TTFT_scenario) / Mean_TTFT_base × 100%  ≥ 5%
 ```
 
-### 4.2.1 一键执行 4.2 完整流程（`run_ttft_42.sh`）
-
-> **2026-11-06 新增**：自动化脚本，覆盖 4.2 节完整流程。特性：
->
-> 1. **交替轮次**：每轮轮换场景顺序（R1=base→ag→a2a，R2=ag→a2a→base，R3=a2a→base→ag），每组独立拉起服务 → 健康检查 → 稳定 30s → 压测 L1/L2/L3 → 杀服务，降低环境漂移；
-> 2. **D1**：仅 base 与 a2a 每轮各执行一次（需求 3 数据采集），`RUN_D1=0` 跳过；
-> 3. **压测参数内嵌冻结**（seed=42、rate=inf、range-ratio=0、output=128、warmup=8），不调用 `bench_ttft.sh`（避免其内部循环与轮次交替冲突）；
-> 4. **自动汇总判定**：3 轮 Mean TTFT 取中位数，相对 base 算降幅；**仅 L2 为主验收**（ag/a2a 各自 ≥5% 判 PASS/FAIL），L1/L3 标 `ref` 仅参考；缺数据标 `MISSING` 计入 FAIL，最终退出码 0/1。
-
-用法（与 `launch_glm53_mix.sh` 放同一目录，在其中一台 NPU 节点执行；各场景 GPQA 精度须先通过，脚本不做精度门禁）：
+> **离线 ShareGPT_V3 用法**（本地环境无外网，推荐）：
 
 ```bash
-chmod +x run_ttft_42.sh
-nohup ./run_ttft_42.sh > run42.log 2>&1 &    # 完整流程（3 轮交替 + D1），建议后台执行
-RUN_D1=0 ./run_ttft_42.sh                     # 跳过 D1
-ROUNDS=2 THRESHOLD=5.0 ./run_ttft_42.sh       # 自定义轮次/阈值
+export DATASET_NAME=sharegpt                       # 切换到离线 ShareGPT 数据集
+export SHAREGPT_FILE=/home/l30056268/data/ShareGPT_V3_unfiltered_cleaned_split.json
+./bench_ttft.sh base L2
 ```
 
-脚本内容，保存为 `run_ttft_42.sh`：
+说明：`sharegpt` 模式下 `--random-input-len/--random-output-len` 不生效，输入长度按 ShareGPT 自然分布采样、输出长度为对话 completion 原生长度；如需固定输出长度可在 `bench_ttft.sh` 中追加 `--sharegpt-output-len 128`。`HF_HUB_OFFLINE=1/HF_DATASETS_OFFLINE=1` 已在脚本中内置；`DATASET_NAME=random`（默认）保持原有随机定长负载用法不变。
+
+### 4.2.1 手动切服务 + 一键 L2 压测与判定（`bench_l2_once.sh`）
+
+> **2026-11-06 更新**（替代原 run_ttft_42.sh 自动轮次脚本）：服务启停由使用者手动控制，脚本只负责"等 ready → 连续 3 轮 L2 压测 → 场景内汇总"，`summary` 子命令做跨场景判定。基于离线 ShareGPT_V3（`SHAREGPT_PATH` 可覆盖），`HF_HUB_OFFLINE/HF_DATASETS_OFFLINE` 已内置。各场景 GPQA 须先通过，脚本不做精度门禁。
+
+用法（各场景切换服务后执行；`BENCH_HOST` 指向服务所在 IP，默认 127.0.0.1）：
+
+```bash
+chmod +x bench_l2_once.sh
+./bench_l2_once.sh base      # base 服务下: 连续 3 轮 L2 + 每轮/汇总 TTFT
+./bench_l2_once.sh ag        # 切到 ag 服务后执行
+./bench_l2_once.sh a2a       # 切到 a2a 服务后执行
+./bench_l2_once.sh summary   # 三场景完成后: 中位数对比 base 降幅, ≥5% 判 PASS/FAIL
+RUNS=2 ./bench_l2_once.sh base                          # 覆盖连续轮数
+BENCH_HOST=61.47.19.70 ./bench_l2_once.sh base           # 压测端与服务不同机
+SHAREGPT_PATH=/path/to/x.json ./bench_l2_once.sh base    # 覆盖数据集路径
+```
+
+输出示例：
+
+```
+  >>> base L2 RUN 1: Mean TTFT = 1234.5 ms
+  >>> base L2 RUN 2: Mean TTFT = 1220.3 ms
+  >>> base L2 RUN 3: Mean TTFT = 1241.8 ms
+  >>> base 汇总: 有效 3/3 轮 | Mean TTFT 平均 = 1232.2 ms | 中位数 = 1234.5 ms | 各轮 = ['1234.5', '1220.3', '1241.8']
+```
+
+脚本内容，保存为 `bench_l2_once.sh`：
 
 ```bash
 #!/bin/bash
 # ============================================================================
-# 一键执行 wiki 4.2 节 TTFT 对比负载测试（需求 1、2 验收）
+# L2 单负载压测 + TTFT 汇总判定（手动服务管理版，离线 ShareGPT_V3 数据集）
 #
-# 功能:
-#   1. 交替轮次: 每轮按轮换顺序拉起 base/ag/a2a 服务并各跑一轮 L1/L2/L3 负载
-#      (轮换顺序降低环境漂移: R1=base,ag,a2a  R2=ag,a2a,base  R3=a2a,base,ag)
-#   2. D1 负载: base 与 a2a 各执行 RUNS 轮(需求 3 数据采集, 用 RUN_D1=0 跳过)
-#   3. 结果汇总: 每场景每负载取 3 轮 Mean TTFT 中位数, 相对 base 计算降幅
-#   4. PASS/FAIL: L2 负载降幅 >= THRESHOLD(默认 5%) 即通过(ag 与 a2a 分别判定)
+# 服务由使用者手动拉起/重启，本脚本只负责:
+#   1. 等待服务 ready -> 连续跑 RUNS(默认 3)轮 L2 负载(conc=16, prompts=256)
+#      数据集为本地离线 ShareGPT_V3, 输出固定 128 token
+#      并即时输出该场景每轮 Mean TTFT 及平均值/中位数
+#   2. summary 子命令: 按场景汇总相对 base 的降幅并 PASS/FAIL 判定
 #
 # 用法:
-#   ./run_ttft_42.sh                 # 完整流程(3 轮交替 + D1)
-#   RUN_D1=0 ./run_ttft_42.sh        # 跳过 D1
-#   ROUNDS=2 THRESHOLD=5.0 ./run_ttft_42.sh   # 自定义轮次/阈值
+#   ./bench_l2_once.sh base       # 当前服务为 base 场景, 连续 3 轮 L2 + 平均 TTFT
+#   ./bench_l2_once.sh ag         # 切到 ag 服务后连续 3 轮
+#   ./bench_l2_once.sh a2a        # 切到 a2a 服务后连续 3 轮
+#   ./bench_l2_once.sh summary    # 汇总所有场景, 相对 base 降幅 + PASS/FAIL 判定
 #
-# 前置:
-#   - 本脚本与 launch_glm53_mix.sh 放同一目录, 在其中一台 NPU 节点执行
-#   - 每个场景的 GPQA 精度(第三节)须已通过(>=0.912), 本脚本不做精度门禁
-#   - 压测参数已冻结: seed=42, request-rate=inf, random-range-ratio=0, 输出 128
+# 可选环境变量:
+#   SHAREGPT_PATH  离线数据集路径(默认见下, 必须为合法 ShareGPT json)
+#   BENCH_HOST     服务地址(默认 127.0.0.1, 压测端与服务不同机时填服务 IP)
+#   RUNS=3(连续轮次), THRESHOLD=5.0(判定阈值%), PORT=6677
 # ============================================================================
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LAUNCH="${LAUNCH:-${SCRIPT_DIR}/launch_glm53_mix.sh}"
-MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
-PORT=6677
-SCENARIOS=(base ag a2a)
-LOADS=(L1 L2 L3)
-ROUNDS="${ROUNDS:-3}"
+MODEL_PATH="${MODEL_PATH:-/home/weights/GLM-5.3-w8a8}"
+BENCH_HOST="${BENCH_HOST:-127.0.0.1}"
+PORT="${PORT:-6677}"
 THRESHOLD="${THRESHOLD:-5.0}"
-RUN_D1="${RUN_D1:-1}"
+RESULT_DIR="${SCRIPT_DIR}/l2_results"
 READY_TIMEOUT="${READY_TIMEOUT:-3600}"
-RESULT_DIR="${SCRIPT_DIR}/ttft_results_$(date +%Y%m%d_%H%M%S)"
 
 mkdir -p "${RESULT_DIR}"
 log() { echo "[$(date '+%F %T')] $*"; }
 
-# ---------------- 服务管理 ----------------
-wait_ready() {
-    local t=0
-    while ! curl -sf "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; do
-        sleep 10
-        t=$((t + 10))
-        if ! kill -0 "${SERVICE_PID}" 2>/dev/null; then
-            log "ERROR: 场景 ${1} 服务进程已退出, 见 launch_${1}_r${2}.log"
-            return 1
-        fi
-        if [ "${t}" -ge "${READY_TIMEOUT}" ]; then
-            log "ERROR: 场景 ${1} 服务 ${READY_TIMEOUT}s 未 ready"
-            return 1
-        fi
-    done
-    return 0
-}
-
-stop_service() {
-    pkill -f "sglang.launch_server" 2>/dev/null || true
-    pkill -f "sglang::" 2>/dev/null || true
-    for _ in $(seq 1 30); do
-        curl -sf "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1 || break
-        sleep 2
-    done
-    sleep 15   # 等待 NPU 显存释放
-}
-
-# ---------------- 单次压测 ----------------
-run_bench() {  # $1=scenario $2=load $3=round
-    local s="$1" load="$2" r="$3"
-    local input_len conc prompts
-    case "${load}" in
-        L1) input_len=4096; conc=1;  prompts=64  ;;
-        L2) input_len=4096; conc=16; prompts=256 ;;
-        L3) input_len=8192; conc=32; prompts=256 ;;
-        D1) input_len=128;  conc=16; prompts=256 ;;
-        *) log "ERROR: unknown load ${load}"; return 1 ;;
-    esac
-    local out="${RESULT_DIR}/result_${s}_${load}_r${r}.json"
-    log "--- ${s}-${load} RUN ${r}: 压测开始 ---"
-    python3 -m sglang.benchmark.serving \
-        --host 127.0.0.1 \
-        --port "${PORT}" \
-        --backend sglang \
-        --model "${MODEL_PATH}" \
-        --served-model-name glm-5.3-w8a8 \
-        --dataset-name random \
-        --random-range-ratio 0 \
-        --random-input-len "${input_len}" \
-        --random-output-len 128 \
-        --num-prompts "${prompts}" \
-        --max-concurrency "${conc}" \
-        --request-rate inf \
-        --seed 42 \
-        --warmup-requests 8 \
-        --output-file "${out}" \
-        > "${RESULT_DIR}/bench_${s}_${load}_r${r}.log" 2>&1
-    if [ $? -eq 0 ] && [ -f "${out}" ]; then
-        log "--- ${s}-${load} RUN ${r}: 完成 -> $(basename "${out}") ---"
-        return 0
-    fi
-    log "--- ${s}-${load} RUN ${r}: 压测失败, 见 bench_${s}_${load}_r${r}.log ---"
-    return 1
-}
-
-# ---------------- 交替轮次主循环 ----------------
-unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
-FAIL_CASES=0
-
-for r in $(seq 1 "${ROUNDS}"); do
-    # 轮换场景顺序: R1=base,ag,a2a; R2=ag,a2a,base; R3=a2a,base,ag
-    order=("${SCENARIOS[@]:$((r - 1))}" "${SCENARIOS[@]:0:$((r - 1))}")
-    log "============================================================"
-    log "Round ${r}/${ROUNDS} 场景顺序: ${order[*]}"
-    log "============================================================"
-    for s in "${order[@]}"; do
-        stop_service
-        log "=== Round ${r} 场景 ${s}: 拉起服务 ==="
-        bash "${LAUNCH}" "${s}" > "${RESULT_DIR}/launch_${s}_r${r}.log" 2>&1 &
-        SERVICE_PID=$!
-        if ! wait_ready "${s}" "${r}"; then
-            log "ERROR: Round ${r} 场景 ${s} 服务拉起失败, 跳过该组"
-            FAIL_CASES=$((FAIL_CASES + 1))
-            stop_service
-            continue
-        fi
-        log "=== Round ${r} 场景 ${s}: 服务 ready, 稳定 30s 后开始压测 ==="
-        sleep 30
-        for load in "${LOADS[@]}"; do
-            run_bench "${s}" "${load}" "${r}" || FAIL_CASES=$((FAIL_CASES + 1))
-        done
-        # D1 仅 base 与 a2a 执行(需求 3 采集, ag 可跳过)
-        if [ "${RUN_D1}" = "1" ] && { [ "${s}" = "base" ] || [ "${s}" = "a2a" ]; }; then
-            run_bench "${s}" "D1" "${r}" || FAIL_CASES=$((FAIL_CASES + 1))
-        fi
-        stop_service
-    done
-done
-
-# ---------------- 结果汇总与判定 ----------------
-log "============================================================"
-log "全部轮次执行完毕, 汇总结果 (FAIL_CASES=${FAIL_CASES})"
-log "============================================================"
-
-python3 - "${RESULT_DIR}" "${ROUNDS}" "${THRESHOLD}" <<'PYEOF'
+# ---------------- summary: 汇总判定 ----------------
+do_summary() {
+    python3 - "${RESULT_DIR}" "${THRESHOLD}" <<'PYEOF'
 import json, os, statistics, sys
 
-res_dir, rounds, threshold = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
-loads = ["L1", "L2", "L3"]
+res_dir, threshold = sys.argv[1], float(sys.argv[2])
 scenarios = ["base", "ag", "a2a"]
 
 def find_ttft(path):
-    """递归查找结果 JSON 中的 mean_ttft_ms(兼容顶层/嵌套结构)"""
     def walk(o):
         if isinstance(o, dict):
             for k in ("mean_ttft_ms", "mean_ttft"):
@@ -550,70 +459,192 @@ def find_ttft(path):
 
 data = {}
 for s in scenarios:
-    for l in loads:
-        vals = []
-        for r in range(1, rounds + 1):
-            p = os.path.join(res_dir, f"result_{s}_{l}_r{r}.json")
-            if os.path.exists(p):
-                try:
-                    v = find_ttft(p)
-                    if v is not None:
-                        vals.append(v)
-                except Exception as e:
-                    print(f"WARNING: 解析 {p} 失败: {e}")
-        data[(s, l)] = vals
+    vals = []
+    files = sorted(f for f in os.listdir(res_dir) if f.startswith(f"result_L2_{s}_r") and f.endswith(".json"))
+    for fn in files:
+        try:
+            v = find_ttft(os.path.join(res_dir, fn))
+            if v is not None:
+                vals.append(v)
+        except Exception as e:
+            print(f"WARNING: 解析 {fn} 失败: {e}")
+    data[s] = (vals, files)
 
-print(f"\n{'load':<5}{'scenario':<10}{'runs':<6}{'median_ms':<12}{'gain_vs_base':<14}{'verdict'}")
+print(f"\n{'scenario':<10}{'runs':<6}{'median_ms':<12}{'gain_vs_base':<14}{'verdict'}")
 print("-" * 55)
 all_pass = True
-for l in loads:
-    base_vals = data[("base", l)]
-    if not base_vals:
-        print(f"{l:<5}{'base':<10}{0:<6}{'N/A':<12}{'-':<14}MISSING - base 数据缺失")
-        all_pass = False
-        continue
+base_vals = data["base"][0]
+if not base_vals:
+    print(f"{'base':<10}{0:<6}{'N/A':<12}{'-':<14}MISSING - base 数据缺失")
+    all_pass = False
+else:
     base_med = statistics.median(base_vals)
     for s in scenarios:
-        vals = data[(s, l)]
+        vals, files = data[s]
         if not vals:
-            print(f"{l:<5}{s:<10}{0:<6}{'N/A':<12}{'-':<14}MISSING")
+            print(f"{s:<10}{0:<6}{'N/A':<12}{'-':<14}MISSING")
             if s != "base":
                 all_pass = False
             continue
         med = statistics.median(vals)
         if s == "base":
-            print(f"{l:<5}{s:<10}{len(vals):<6}{med:<12.1f}{'(baseline)':<14}-")
+            print(f"{s:<10}{len(vals):<6}{med:<12.1f}{'(baseline)':<14}-")
         else:
             gain = (base_med - med) / base_med * 100
-            # 主验收: L2 负载降幅 >= threshold; L1/L3 仅参考
-            verdict = ("PASS" if gain >= threshold else "FAIL") if l == "L2" else "ref"
-            if l == "L2" and gain < threshold:
+            verdict = "PASS" if gain >= threshold else "FAIL"
+            if gain < threshold:
                 all_pass = False
-            print(f"{l:<5}{s:<10}{len(vals):<6}{med:<12.1f}{gain:<+13.2f}%{verdict}")
+            print(f"{s:<10}{len(vals):<6}{med:<12.1f}{gain:<+13.2f}%{verdict}")
 
 print("-" * 55)
-if len(base_vals) < rounds or any(len(data[(s, l)]) < rounds for s in scenarios for l in loads):
-    print("WARNING: 存在缺失轮次, 中位数基于实际完成轮数计算, 请核对失败日志")
+for s in scenarios:
+    n = len(data[s][0])
+    if 0 < n < 3:
+        print(f"WARNING: {s} 仅 {n} 轮(建议 >=3), 中位数基于现有轮数")
 
-print(f"\n主验收判定(L2, 阈值 >= {threshold}%): {'ALL PASS' if all_pass else 'FAIL'}")
+print(f"\n判定(L2, 阈值 >= {threshold}%): {'ALL PASS' if all_pass else 'FAIL'}")
 sys.exit(0 if all_pass else 1)
 PYEOF
+}
 
-SUMMARY_RC=$?
-log "结果目录: ${RESULT_DIR}"
-if [ ${FAIL_CASES} -gt 0 ]; then
-    log "WARNING: 执行期间有 ${FAIL_CASES} 次失败(拉起/压测), 请查看 ${RESULT_DIR} 下日志"
-fi
-if [ ${SUMMARY_RC} -eq 0 ]; then
-    log "===== 4.2 节测试判定: PASS ====="
-    exit 0
-else
-    log "===== 4.2 节测试判定: FAIL ====="
+# ---------------- run: 等待 ready 并跑一轮 L2 ----------------
+SCENARIO="${1:-}"
+if [ -z "${SCENARIO}" ]; then
+    echo "usage: $0 base|ag|a2a|summary"
     exit 1
 fi
+if [ "${SCENARIO}" = "summary" ]; then
+    do_summary
+    exit $?
+fi
+case "${SCENARIO}" in
+    base|ag|a2a) ;;
+    *) echo "unknown scenario: ${SCENARIO}"; exit 1 ;;
+esac
+
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+# 压测端不访问外网：避免 bench 内部任何 HF 数据集探测触发 DNS 重试
+export HF_HUB_OFFLINE=1
+export HF_DATASETS_OFFLINE=1
+RUNS="${RUNS:-3}"
+SHAREGPT_PATH="${SHAREGPT_PATH:-/home/l30056268/data/ShareGPT_V3_unfiltered_cleaned_split.json}"
+
+# 校验离线数据集存在且为合法 JSON
+if ! python3 -c "import json,sys; json.load(open(sys.argv[1]))" "${SHAREGPT_PATH}" 2>/dev/null; then
+    log "ERROR: 离线 ShareGPT 数据集不存在或非法 JSON: ${SHAREGPT_PATH}"
+    log "请通过 SHAREGPT_PATH=<路径> 指定本地文件"
+    exit 1
+fi
+log "数据集: ${SHAREGPT_PATH}"
+
+# 等待服务 ready
+log "等待服务 ready (port=${PORT}, 超时 ${READY_TIMEOUT}s)..."
+t=0
+while ! curl -sf "http://127.0.0.1:${PORT}/health" >/dev/null 2>&1; do
+    if [ "${t}" -ge "${READY_TIMEOUT}" ]; then
+        log "ERROR: 服务 ${READY_TIMEOUT}s 未 ready, 请确认服务已拉起"
+        exit 1
+    fi
+    sleep 10
+    t=$((t + 10))
+done
+log "服务 ready, 稳定 30s 后开始压测"
+sleep 30
+
+# 轮次编号基于已有结果自动递增
+r=1
+while [ -f "${RESULT_DIR}/result_L2_${SCENARIO}_r${r}.json" ]; do
+    r=$((r + 1))
+done
+
+run_one() {  # $1=round
+    local out="${RESULT_DIR}/result_L2_${SCENARIO}_r$1.json"
+    log "=== ${SCENARIO} L2 RUN $1: 压测开始 ==="
+    python3 -m sglang.benchmark.serving \
+        --host "${BENCH_HOST}" \
+        --port "${PORT}" \
+        --backend sglang \
+        --model "${MODEL_PATH}" \
+        --served-model-name glm-5.3-w8a8 \
+        --dataset-name sharegpt \
+        --dataset-path "${SHAREGPT_PATH}" \
+        --sharegpt-output-len 128 \
+        --num-prompts 256 \
+        --max-concurrency 16 \
+        --request-rate inf \
+        --seed 42 \
+        --warmup-requests 8 \
+        --output-file "${out}" \
+        > "${RESULT_DIR}/bench_L2_${SCENARIO}_r$1.log" 2>&1
+    if [ $? -eq 0 ] && [ -f "${out}" ]; then
+        log "=== ${SCENARIO} L2 RUN $1: 完成 -> $(basename "${out}") ==="
+        return 0
+    fi
+    log "=== ${SCENARIO} L2 RUN $1: 压测失败, 见 bench_L2_${SCENARIO}_r$1.log ==="
+    rm -f "${out}"
+    return 1
+}
+
+# 连续 RUNS 轮, 收集每轮 Mean TTFT
+OK_RUNS=0
+FAIL_CASES=0
+TTFTS=""
+for i in $(seq 1 "${RUNS}"); do
+    if run_one "${r}"; then
+        OK_RUNS=$((OK_RUNS + 1))
+        v=$(python3 - "${RESULT_DIR}/result_L2_${SCENARIO}_r${r}.json" <<'PYEOF'
+import json, sys
+def walk(o):
+    if isinstance(o, dict):
+        for k in ("mean_ttft_ms", "mean_ttft"):
+            v = o.get(k)
+            if isinstance(v, (int, float)):
+                return float(v)
+        for x in o.values():
+            r = walk(x)
+            if r is not None:
+                return r
+    elif isinstance(o, list):
+        for x in o:
+            r = walk(x)
+            if r is not None:
+                return r
+    return None
+print(walk(json.load(open(sys.argv[1]))))
+PYEOF
+)
+        echo "  >>> ${SCENARIO} L2 RUN ${r}: Mean TTFT = ${v} ms"
+        TTFTS="${TTFTS} ${v}"
+        r=$((r + 1))
+    else
+        FAIL_CASES=$((FAIL_CASES + 1))
+    fi
+done
+
+# 本场景统计: 平均值 + 中位数
+python3 - "${SCENARIO}" "${OK_RUNS}" "${TTFTS}" <<'PYEOF'
+import statistics, sys
+s, ok, toks = sys.argv[1], int(sys.argv[2]), [float(x) for x in sys.argv[3:] if x != "None"]
+if not toks:
+    print(f"  >>> {s}: 无有效轮次结果")
+    sys.exit(1)
+print(f"  >>> {s} 汇总: 有效 {len(toks)}/{ok} 轮 | Mean TTFT 平均 = {sum(toks)/len(toks):.1f} ms | 中位数 = {statistics.median(toks):.1f} ms | 各轮 = {[f'{v:.1f}' for v in toks]}")
+PYEOF
+STAT_RC=$?
+if [ ${OK_RUNS} -lt "${RUNS}" ]; then
+    log "WARNING: ${SCENARIO} 有 $((RUNS - OK_RUNS)) 轮失败, 可重新执行本命令补跑(轮次号自动续接)"
+fi
+if [ ${STAT_RC} -ne 0 ] || [ ${OK_RUNS} -eq 0 ]; then
+    log "===== ${SCENARIO} 全部轮次失败, 请检查日志 ====="
+    exit 1
+fi
+log "${SCENARIO} 完成; 切换服务后执行下一场景, 全部完成后执行: $0 summary"
+exit 0
 ```
 
-产物说明：结果目录 `ttft_results_<时间戳>/`，含 `result_{场景}_{负载}_r{轮}.json`（判定输入）、`launch_*.log`（服务拉起日志）、`bench_*.log`（压测 stdout）。总耗时较长（9 次服务重启 × 模型加载），务必后台挂起。
+产物：结果目录 `l2_results/`（脚本所在目录下），含 `result_L2_{场景}_r{轮}.json`（判定输入）与 `bench_L2_{场景}_r{轮}.log`（压测 stdout）。轮次号自动续接：某轮失败后重跑同一命令从断点补跑，不覆盖已有数据。判定口径：`summary` 取各场景 3 轮 Mean TTFT 中位数，ag/a2a 相对 base 降幅 ≥5%（`THRESHOLD` 可调）判 PASS。
+
+---
 
 ### 4.3 Decode EP 通信耗时（需求 3，仅 base vs a2a）
 
