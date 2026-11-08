@@ -30,7 +30,7 @@ ROLE="${1:?usage: $0 pd-prefill|pd-decode|router}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOG_FILE="${SCRIPT_DIR}/server_${ROLE}.log"
 SERVER_PORT=30000
-MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
+MODEL_PATH="${MODEL_PATH:-/home/weights/GLM-5.3-w8a8}"
 SERVED_MODEL_NAME=glm-5.3-w8a8
 
 # ===== Cleanup =====
@@ -63,10 +63,10 @@ detect_node() {  # $1=ips数组名  $2=ifs数组名 -> 输出 "rank ifname" 或�
   return 1
 }
 
-# 节点 IP / 网卡为占位，按实际环境修改
-P_IPS=( "10.0.0.1"  "10.0.0.2" )
+# 节点 IP 按实际环境填写；网卡名按实际环境修改
+P_IPS=( "61.47.19.68"  "61.47.19.69" )
 P_IFS=( "eth0"      "eth0" )
-D_IPS=( "10.0.0.3"  "10.0.0.4" )
+D_IPS=( "61.47.19.70"  "61.47.19.71" )
 D_IFS=( "eth0"      "eth0" )
 P_MASTER="${P_IPS[0]}"
 D_MASTER="${D_IPS[0]}"
@@ -255,7 +255,7 @@ chmod +x launch_glm53_pcp_eplb.sh
 ```
 
 > 注：
-> 1. `P_IPS/P_IFS/D_IPS/D_IFS` 为占位，执行前必须改成实际节点 IP 与网卡名；
+> 1. `P_IFS/D_IFS` 网卡名为默认值，执行前按实际环境修改；P 节点 61.47.19.68/69、D 节点 61.47.19.70/71；
 > 2. 服务日志通过 `tee` 输出到脚本所在目录 `server_<role>.log`，三个角色各一份互不覆盖；
 > 3. 与 GLM-5.2 A5 版的差异：本场景 **无 DCP**（`--dcp-size`），改用 PCP（`--attn-cp-size 8 --enable-prefill-cp --cp-strategy interleave`）+ **EPLB**；`ASCEND_MF_TRANSFER_PROTOCOL` 为 `sdma`（非 device_urma），无 memfabric_hybrid 依赖；
 > 4. Decode 侧 EPLB `--eplb-rebalance-num-iterations 4000` 会在评测中段触发一次专家重平衡，观察精度波动时可先关注该时间点。
