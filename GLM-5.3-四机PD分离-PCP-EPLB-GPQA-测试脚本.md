@@ -12,23 +12,21 @@
 
 ## 一、服务拉起脚本
 
-保存为 `launch_glm53_pcp_eplb.sh`。prefill 组两台节点执行 `pd-prefill`，decode 组两台节点执行 `pd-decode`，router 在独立节点或任一 P/D 节点执行 `router`。角色/节点自动探测。
+保存为 `launch_glm53_pcp_eplb.sh`。四台 P/D 节点执行同一条命令，脚本按本机 IP 自动判断 prefill/decode 角色（与 A3 四机 PD 分离脚本一致）；router 需显式传参，在独立节点或任一 P/D 节点执行 `router`。
 
 ```bash
 #!/bin/bash
 # GLM-5.3-w8a8 四机PD分离 PCP+EPLB 服务拉起脚本
 # 对照 test_npu_glm_5_3_w8a8_2p2d_32p_pcp_eplb_gpqa.py
 # 用法:
-#   ./launch_glm53_pcp_eplb.sh pd-prefill   # prefill 组两台节点执行
-#   ./launch_glm53_pcp_eplb.sh pd-decode    # decode 组两台节点执行
-#   ./launch_glm53_pcp_eplb.sh router       # router 单节点执行
+#   ./launch_glm53_pcp_eplb.sh          # 四台 P/D 节点执行同一条命令，按本机 IP 自动判断 P/D 角色
+#   ./launch_glm53_pcp_eplb.sh router   # router 单节点执行（独立节点或任一 P/D 节点）
 set -e
 set -o pipefail
 
-ROLE="${1:?usage: $0 pd-prefill|pd-decode|router}"
+ROLE="${1:-}"
 # 运行日志重定向到脚本所在目录
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LOG_FILE="${SCRIPT_DIR}/server_${ROLE}.log"
 SERVER_PORT=30000
 MODEL_PATH="${MODEL_PATH:-/home/weights/GLM-5.3-w8a8}"
 SERVED_MODEL_NAME=glm-5.3-w8a8
@@ -84,6 +82,29 @@ D_DIST_INIT="${D_MASTER}:5569"
 
 # [MF] 对照 Python 框架代码: ASCEND_MF_STORE_URL=tcp://<prefill master>:24666
 export ASCEND_MF_STORE_URL="tcp://${P_MASTER}:24666"
+
+# ========================= 角色自动探测（无参数执行时按本机 IP 判断 P/D，与 A3 脚本一致） =========================
+if [[ -z "${ROLE}" ]]; then
+  for i in "${!P_IPS[@]}"; do
+    if [[ "${LOCAL_HOST1}" == "${P_IPS[$i]}" || "${LOCAL_HOST2}" == "${P_IPS[$i]}" ]]; then
+      ROLE="pd-prefill"; break
+    fi
+  done
+fi
+if [[ -z "${ROLE}" ]]; then
+  for i in "${!D_IPS[@]}"; do
+    if [[ "${LOCAL_HOST1}" == "${D_IPS[$i]}" || "${LOCAL_HOST2}" == "${D_IPS[$i]}" ]]; then
+      ROLE="pd-decode"; break
+    fi
+  done
+fi
+if [[ -z "${ROLE}" ]]; then
+  echo "ERROR: local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}] not in P_IPS=[${P_IPS[*]}] / D_IPS=[${D_IPS[*]}]"
+  echo "如本机为 router 节点，请执行: $0 router"
+  exit 1
+fi
+LOG_FILE="${SCRIPT_DIR}/server_${ROLE}.log"
+echo "Detected role: ${ROLE} (local IPs: ${LOCAL_HOST1} ${LOCAL_HOST2})"
 
 # ========================= 场景一：Prefill（2P, tp8 + attn-cp8 PCP interleave + pp4 + EPLB） =========================
 if [[ "${ROLE}" == "pd-prefill" ]]; then
@@ -267,10 +288,8 @@ exit 1
 
 ```bash
 chmod +x launch_glm53_pcp_eplb.sh
-# prefill 组两台节点执行
-./launch_glm53_pcp_eplb.sh pd-prefill
-# decode 组两台节点执行
-./launch_glm53_pcp_eplb.sh pd-decode
+# 四台 P/D 节点执行同一条命令（按本机 IP 自动判断 P/D 角色）
+./launch_glm53_pcp_eplb.sh
 # router 在独立节点或任一 P/D 节点执行
 ./launch_glm53_pcp_eplb.sh router
 ```
@@ -366,7 +385,7 @@ evalscope eval \
 
 | 角色 | 执行节点 | 命令 | 检查点 |
 |---|---|---|---|
-| pd-prefill | 2 台 P 节点 | `./launch_glm53_pcp_eplb.sh pd-prefill` | PCP interleave、pp4 分区 18,20,24,16、deepep normal、EPLB 生效 |
-| pd-decode | 2 台 D 节点 | `./launch_glm53_pcp_eplb.sh pd-decode` | dp8/ep32、deepep low_latency、SPEC_V2、EPLB 生效 |
+| pd-prefill | 2 台 P 节点 | `./launch_glm53_pcp_eplb.sh`（自动识别为 P） | PCP interleave、pp4 分区 18,20,24,16、deepep normal、EPLB 生效 |
+| pd-decode | 2 台 D 节点 | `./launch_glm53_pcp_eplb.sh`（自动识别为 D） | dp8/ep32、deepep low_latency、SPEC_V2、EPLB 生效 |
 | router | 单节点 | `./launch_glm53_pcp_eplb.sh router` | round_robin、6611 端口、健康检查关闭 |
 | 精度 | router 节点 | evalscope GPQA（走 6611） | ≥0.912 |
