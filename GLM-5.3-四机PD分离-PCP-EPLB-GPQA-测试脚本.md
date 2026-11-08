@@ -254,7 +254,7 @@ if [[ "${ROLE}" == "pd-decode" ]]; then
     --enable-cache-report \
     --enable-eplb \
     --expert-distribution-recorder-mode stat \
-    --ep-num-redundant-experts 16 \
+    --ep-num-redundant-experts 32 \
     --eplb-rebalance-num-iterations 4000 \
     --expert-distribution-recorder-buffer-size 1000 \
     2>&1 | tee "${LOG_FILE}"
