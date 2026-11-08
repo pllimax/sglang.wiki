@@ -1,0 +1,335 @@
+# GLM-5.3-四机PD分离-PCP-EPLB-GPQA-测试脚本
+
+将仓库内精度用例 `test/registered/npu/accuracy/glm5_3/test_npu_glm_5_3_w8a8_2p2d_32p_pcp_eplb_gpqa.py` 翻译为本地可执行的 shell 脚本，用于 GLM-5.3-w8a8 GPQA 精度失败时在真实环境手工拉起定位。
+
+场景与用例完全对应：
+- 四机 PD 分离（2P + 2D），Prefill：`tp8 + attn-cp8（PCP, interleave）+ pp4`；Decode：`tp32/dp8/ep32`；
+- MoE A2A：deepep（P=normal / D=low_latency）；
+- P/D 双端开启 EPLB（P：rebalance 50 iter / buffer 50；D：rebalance 4000 iter / buffer 1000，冗余专家 16）；
+- 精度基线：GPQA ≥ 0.912（与 GLM-5.2 一致），evalscope 单次评测（max_retries=1）。
+
+> 注意：本脚本节点 IP / 网卡名为占位，执行前必须按实际环境修改 `P_IPS/P_IFS/D_IPS/D_IFS`。每节点按 16 NPU（tp32/dp8/ep32、tp8×pp4 口径）准备。
+
+## 一、服务拉起脚本
+
+保存为 `launch_glm53_pcp_eplb.sh`。prefill 组两台节点执行 `pd-prefill`，decode 组两台节点执行 `pd-decode`，router 在独立节点或任一 P/D 节点执行 `router`。角色/节点自动探测。
+
+```bash
+#!/bin/bash
+# GLM-5.3-w8a8 四机PD分离 PCP+EPLB 服务拉起脚本
+# 对照 test_npu_glm_5_3_w8a8_2p2d_32p_pcp_eplb_gpqa.py
+# 用法:
+#   ./launch_glm53_pcp_eplb.sh pd-prefill   # prefill 组两台节点执行
+#   ./launch_glm53_pcp_eplb.sh pd-decode    # decode 组两台节点执行
+#   ./launch_glm53_pcp_eplb.sh router       # router 单节点执行
+set -e
+set -o pipefail
+
+ROLE="${1:?usage: $0 pd-prefill|pd-decode|router}"
+# 运行日志重定向到脚本所在目录
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOG_FILE="${SCRIPT_DIR}/server_${ROLE}.log"
+SERVER_PORT=30000
+MODEL_PATH="${MODEL_PATH:-/root/.cache/modelscope/hub/models/Eco-Tech/GLM-5.3-w8a8}"
+SERVED_MODEL_NAME=glm-5.3-w8a8
+
+# ===== Cleanup =====
+unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY ASCEND_LAUNCH_BLOCKING
+pkill -9 python 2>/dev/null || true
+pkill -9 sglang 2>/dev/null || true
+
+# ========================= 公共环境变量（对照 Python prefill/decode envs） =========================
+export ASCEND_MF_TRANSFER_PROTOCOL=sdma
+export SGLANG_SET_CPU_AFFINITY=1
+export TRANSFORMERS_VERBOSITY=error
+export PYTORCH_NPU_ALLOC_CONF=expandable_segments:True
+export STREAMS_PER_DEVICE=32
+export SGLANG_DISAGGREGATION_BOOTSTRAP_TIMEOUT=1200
+export SGLANG_DISAGGREGATION_WAITING_TIMEOUT=1200
+
+# node-rank 自动探测
+LOCAL_HOST1=$(hostname -I | awk '{print $1}')
+LOCAL_HOST2=$(hostname -I | awk '{print $2}')
+
+detect_node() {  # $1=ips数组名  $2=ifs数组名 -> 输出 "rank ifname" 或空
+  local -n _ips=$1
+  local -n _ifs=$2
+  for i in "${!_ips[@]}"; do
+    if [[ "$LOCAL_HOST1" == "${_ips[$i]}" || "$LOCAL_HOST2" == "${_ips[$i]}" ]]; then
+      echo "${i} ${_ifs[$i]}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# 节点 IP / 网卡为占位，按实际环境修改
+P_IPS=( "10.0.0.1"  "10.0.0.2" )
+P_IFS=( "eth0"      "eth0" )
+D_IPS=( "10.0.0.3"  "10.0.0.4" )
+D_IFS=( "eth0"      "eth0" )
+P_MASTER="${P_IPS[0]}"
+D_MASTER="${D_IPS[0]}"
+P_DIST_INIT="${P_MASTER}:5567"
+D_DIST_INIT="${D_MASTER}:5569"
+
+# [MF] 对照 Python 框架代码: ASCEND_MF_STORE_URL=tcp://<prefill master>:24666
+export ASCEND_MF_STORE_URL="tcp://${P_MASTER}:24666"
+
+# ========================= 场景一：Prefill（2P, tp8 + attn-cp8 PCP interleave + pp4 + EPLB） =========================
+if [[ "${ROLE}" == "pd-prefill" ]]; then
+  # Prefill envs
+  export DEEP_NORMAL_MODE_USE_INT8_QUANT=1
+  export TASK_QUEUE_ENABLE=2
+  export ENABLE_PROFILING=0
+  export DEEPEP_HCCL_BUFFSIZE=2500
+  export SGLANG_PP_LAYER_PARTITION="18,20,24,16"
+  export SGLANG_ENABLE_TP_MEMORY_INBALANCE_CHECK=0
+
+  read -r NODE_RANK NIC_NAME <<< "$(detect_node P_IPS P_IFS)" || true
+  if [ -z "${NODE_RANK}" ]; then
+    echo "ERROR: local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}] not in P_IPS=[${P_IPS[*]}]"
+    exit 1
+  fi
+  export HCCL_SOCKET_IFNAME="${NIC_NAME}"
+  export GLOO_SOCKET_IFNAME="${NIC_NAME}"
+
+  echo "========================================"
+  echo "Launching GLM5.3 Prefill node ${NODE_RANK}"
+  echo "dist-init-addr  : ${P_DIST_INIT}"
+  echo "HCCL interface  : ${HCCL_SOCKET_IFNAME}"
+  echo "log file        : ${LOG_FILE}"
+  echo "========================================"
+
+  python3 -m sglang.launch_server \
+    --model-path "${MODEL_PATH}" \
+    --served-model-name "${SERVED_MODEL_NAME}" \
+    --reasoning-parser glm45 \
+    --tool-call-parser glm47 \
+    --host "${P_IPS[$NODE_RANK]}" \
+    --port "${SERVER_PORT}" \
+    --nnodes 2 \
+    --node-rank "${NODE_RANK}" \
+    --dist-init-addr "${P_DIST_INIT}" \
+    --disaggregation-mode prefill \
+    --disaggregation-transfer-backend ascend \
+    --tp-size 8 \
+    --attn-cp-size 8 \
+    --enable-prefill-cp \
+    --cp-strategy interleave \
+    --enable-dp-attention \
+    --pp-size 4 \
+    --mem-fraction-static 0.88 \
+    --attention-backend ascend \
+    --device npu \
+    --quantization modelslim \
+    --max-running-requests 64 \
+    --enable-metrics \
+    --chunked-prefill-size 8192 \
+    --max-prefill-tokens 65536 \
+    --context-length 220000 \
+    --moe-a2a-backend deepep \
+    --deepep-mode normal \
+    --disable-shared-experts-fusion \
+    --disable-cuda-graph \
+    --dtype bfloat16 \
+    --enable-dp-lm-head \
+    --moe-dense-tp 1 \
+    --speculative-algorithm NEXTN \
+    --speculative-num-steps 3 \
+    --speculative-eagle-topk 1 \
+    --speculative-num-draft-tokens 4 \
+    --enable-hierarchical-cache \
+    --hicache-io-backend kernel_ascend \
+    --hicache-size 80 \
+    --enable-cache-report \
+    --enable-eplb \
+    --expert-distribution-recorder-mode stat \
+    --ep-num-redundant-experts 16 \
+    --eplb-rebalance-num-iterations 50 \
+    --expert-distribution-recorder-buffer-size 50 \
+    2>&1 | tee "${LOG_FILE}"
+  exit 0
+fi
+
+# ========================= 场景二：Decode（2D, tp32/dp8/ep32 + EPLB） =========================
+if [[ "${ROLE}" == "pd-decode" ]]; then
+  # Decode envs
+  export SGLANG_ENABLE_OVERLAP_PLAN_STREAM=1
+  export SGLANG_ENABLE_SPEC_V2=1
+  export DEEPEP_HCCL_BUFFSIZE=1600
+  export SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK=16
+  export TASK_QUEUE_ENABLE=0
+
+  read -r NODE_RANK NIC_NAME <<< "$(detect_node D_IPS D_IFS)" || true
+  if [ -z "${NODE_RANK}" ]; then
+    echo "ERROR: local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}] not in D_IPS=[${D_IPS[*]}]"
+    exit 1
+  fi
+  export HCCL_SOCKET_IFNAME="${NIC_NAME}"
+  export GLOO_SOCKET_IFNAME="${NIC_NAME}"
+
+  echo "========================================"
+  echo "Launching GLM5.3 Decode node ${NODE_RANK}"
+  echo "dist-init-addr  : ${D_DIST_INIT}"
+  echo "HCCL interface  : ${HCCL_SOCKET_IFNAME}"
+  echo "log file        : ${LOG_FILE}"
+  echo "========================================"
+
+  python3 -m sglang.launch_server \
+    --model-path "${MODEL_PATH}" \
+    --served-model-name "${SERVED_MODEL_NAME}" \
+    --reasoning-parser glm45 \
+    --tool-call-parser glm47 \
+    --host "${D_IPS[$NODE_RANK]}" \
+    --port "${SERVER_PORT}" \
+    --nnodes 2 \
+    --node-rank "${NODE_RANK}" \
+    --dist-init-addr "${D_DIST_INIT}" \
+    --disaggregation-mode decode \
+    --disaggregation-transfer-backend ascend \
+    --tp-size 32 \
+    --dp-size 8 \
+    --enable-dp-attention \
+    --ep-size 32 \
+    --mem-fraction-static 0.88 \
+    --max-running-requests 48 \
+    --attention-backend ascend \
+    --device npu \
+    --quantization modelslim \
+    --enable-metrics \
+    --moe-a2a-backend deepep \
+    --deepep-mode low_latency \
+    --cuda-graph-max-bs-decode 8 \
+    --watchdog-timeout 9000 \
+    --context-length 220000 \
+    --tokenizer-worker-num 16 \
+    --disable-shared-experts-fusion \
+    --dtype bfloat16 \
+    --load-balance-method round_robin \
+    --speculative-algorithm NEXTN \
+    --speculative-num-steps 3 \
+    --speculative-eagle-topk 1 \
+    --speculative-num-draft-tokens 4 \
+    --enable-cache-report \
+    --enable-eplb \
+    --expert-distribution-recorder-mode stat \
+    --ep-num-redundant-experts 16 \
+    --eplb-rebalance-num-iterations 4000 \
+    --expert-distribution-recorder-buffer-size 1000 \
+    2>&1 | tee "${LOG_FILE}"
+  exit 0
+fi
+
+# ========================= 场景三：Router（对照 Python router_args） =========================
+if [[ "${ROLE}" == "router" ]]; then
+  python3 -m sglang_router.launch_router \
+    --pd-disaggregation \
+    --policy round_robin \
+    --request-timeout-secs 7200 \
+    --disable-health-check \
+    --disable-circuit-breaker \
+    --prefill "http://${P_IPS[0]}:${SERVER_PORT}" \
+    --prefill "http://${P_IPS[1]}:${SERVER_PORT}" \
+    --decode "http://${D_IPS[0]}:${SERVER_PORT}" \
+    --decode "http://${D_IPS[1]}:${SERVER_PORT}" \
+    --host "0.0.0.0" --port 6611 \
+    2>&1 | tee "${LOG_FILE}"
+  exit 0
+fi
+
+echo "unknown role: ${ROLE}"
+exit 1
+```
+
+启动方式：
+
+```bash
+chmod +x launch_glm53_pcp_eplb.sh
+# prefill 组两台节点执行
+./launch_glm53_pcp_eplb.sh pd-prefill
+# decode 组两台节点执行
+./launch_glm53_pcp_eplb.sh pd-decode
+# router 在独立节点或任一 P/D 节点执行
+./launch_glm53_pcp_eplb.sh router
+```
+
+> 注：
+> 1. `P_IPS/P_IFS/D_IPS/D_IFS` 为占位，执行前必须改成实际节点 IP 与网卡名；
+> 2. 服务日志通过 `tee` 输出到脚本所在目录 `server_<role>.log`，三个角色各一份互不覆盖；
+> 3. 与 GLM-5.2 A5 版的差异：本场景 **无 DCP**（`--dcp-size`），改用 PCP（`--attn-cp-size 8 --enable-prefill-cp --cp-strategy interleave`）+ **EPLB**；`ASCEND_MF_TRANSFER_PROTOCOL` 为 `sdma`（非 device_urma），无 memfabric_hybrid 依赖；
+> 4. Decode 侧 EPLB `--eplb-rebalance-num-iterations 4000` 会在评测中段触发一次专家重平衡，观察精度波动时可先关注该时间点。
+
+---
+
+## 二、启动后 resolved 配置检查
+
+服务 ready 后检查日志（脚本所在目录下 `server_<role>.log`）：
+
+```bash
+# 确认 prefill=deepep normal / decode=deepep low_latency
+grep -E "moe_a2a_backend|deepep_mode" server_pd-prefill.log server_pd-decode.log
+
+# 确认 PCP 并行策略（attn_cp_size/cp_strategy/pp_size）与 EPLB 生效
+grep -E "attn_cp_size|cp_strategy|pp_size|eplb|redundant" server_pd-prefill.log
+grep -E "dp_size|ep_size|eplb|redundant" server_pd-decode.log
+
+# 确认 MF sdma 传输生效（无协议回退告警）
+grep -iE "MF_TRANSFER|sdma" server_pd-prefill.log server_pd-decode.log
+
+# 确认 NEXTN 投机解码与 SPEC_V2（decode 侧）
+grep -iE "speculative|spec_v2" server_pd-decode.log | head
+```
+
+---
+
+## 三、精度测试命令（GPQA，阈值 ≥0.912）
+
+与 router 同节点执行，参数对照 Python 用例（`eval_batch_size=48`、`max_tokens=131072`、`temperature=1.0`、`top_p=0.95`、`remove_until </think>`、system_prompt）：
+
+```bash
+unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+
+evalscope eval \
+  --model glm-5.3-w8a8 \
+  --api-url http://127.0.0.1:6611/v1/chat/completions \
+  --eval-type openai_api \
+  --datasets gpqa_diamond \
+  --limit 198 \
+  --eval-batch-size 48 \
+  --stream \
+  --generation-config '{"max_tokens":131072,"temperature":1.0,"top_p":0.95}' \
+  --dataset-args '{"gpqa_diamond":{"filters":{"remove_until":"</think>"},"system_prompt":"Your response should be in the following format:\nExplanation: {your explanation for your final answer}\nExact Answer: {your succinct, final answer}\nConfidence: {your confidence score between 0% and 100% for your answer}."}}' \
+  --work-dir ./evalscope_result_gpqa_glm53_pcp_eplb
+```
+
+判定：读取 `./evalscope_result_gpqa_glm53_pcp_eplb` 结果 JSON 中的分数，**≥0.912 通过**（与 CI 用例 `accuracy = 0.912` 一致）。
+
+---
+
+## 四、定位辅助：与 GLM-5.2 用例的参数差异清单
+
+| 项 | GLM-5.2（改后基线） | GLM-5.3（本脚本） | 备注 |
+|---|---|---|---|
+| MoE A2A | deepep（normal/low_latency） | deepep（normal/low_latency） | 已对齐 |
+| Decode 并发 | `--max-running-requests 48` / `cuda-graph-max-bs-decode 8` / bs 48 | 同左（已对齐） | 原为 56/8/56 |
+| CP 策略 | PCP（attn-cp8 interleave） | 相同 | |
+| EPLB | 无 | P/D 双端开启 | **5.3 独有，首要嫌疑** |
+| draft 量化 | `--speculative-draft-model-quantization unquant` | 无（5.3 MTP 为 W8A8_DYNAMIC，加必崩） | |
+| Prefill 独有 | `SGLANG_PP_OUTPUT_VIA_CPU=1` | `SGLANG_PP_LAYER_PARTITION=18,20,24,16`、`DEEP_NORMAL_MODE_USE_INT8_QUANT=1`、`TASK_QUEUE_ENABLE=2`、hicache | |
+
+二分建议（按嫌疑顺序）：
+1. 注释掉两端 `--enable-eplb` 及后续 4 个 EPLB 参数重跑 → 验证 EPLB 嫌疑；
+2. Decode 并发降回 32/4/32 重跑 → 排除负载因素；
+3. 若仍失败，对比 `server_pd-*.log` 中 rebalance 触发时间点与精度下降请求的时间相关性。
+
+---
+
+## 五、执行汇总
+
+| 角色 | 执行节点 | 命令 | 检查点 |
+|---|---|---|---|
+| pd-prefill | 2 台 P 节点 | `./launch_glm53_pcp_eplb.sh pd-prefill` | PCP interleave、pp4 分区 18,20,24,16、deepep normal、EPLB 生效 |
+| pd-decode | 2 台 D 节点 | `./launch_glm53_pcp_eplb.sh pd-decode` | dp8/ep32、deepep low_latency、SPEC_V2、EPLB 生效 |
+| router | 单节点 | `./launch_glm53_pcp_eplb.sh router` | round_robin、6611 端口、健康检查关闭 |
+| 精度 | router 节点 | evalscope GPQA（走 6611） | ≥0.912 |
