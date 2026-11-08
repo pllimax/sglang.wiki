@@ -38,6 +38,15 @@ unset https_proxy http_proxy HTTPS_PROXY HTTP_PROXY ASCEND_LAUNCH_BLOCKING
 pkill -9 python 2>/dev/null || true
 pkill -9 sglang 2>/dev/null || true
 
+# ===== 系统级准备（沿用 A3 cpp-pcp 实测脚本） =====
+# cpu高性能
+echo performance | tee /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor
+sysctl -w vm.swappiness=0
+sysctl -w kernel.numa_balancing=0
+sysctl -w kernel.sched_migration_cost_ns=50000
+source /usr/local/Ascend/ascend-toolkit/set_env.sh
+source /usr/local/Ascend/nnal/atb/set_env.sh
+
 # ========================= 公共环境变量（对照 Python prefill/decode envs） =========================
 export ASCEND_MF_TRANSFER_PROTOCOL=sdma
 export SGLANG_SET_CPU_AFFINITY=1
@@ -85,6 +94,13 @@ if [[ "${ROLE}" == "pd-prefill" ]]; then
   export DEEPEP_HCCL_BUFFSIZE=2500
   export SGLANG_PP_LAYER_PARTITION="18,20,24,16"
   export SGLANG_ENABLE_TP_MEMORY_INBALANCE_CHECK=0
+  # ---- A3 实测脚本开启而 CI 用例注释的参数（定位时可按需打开）----
+  # P 有 CP / D 无 CP 时 KV 传输需涉及全部 CP rank（拓扑与本场景一致，优先验证）
+  # export SGLANG_DISAGGREGATION_ALL_CP_RANKS_TRANSFER=1
+  # export SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK=128
+  # export SGLANG_ENABLE_SPEC_V2=1
+  # export SGLANG_ENABLE_OVERLAP_PLAN_STREAM=1
+  # export SGLANG_DISAGG_PREFILL_EARLY_SEND_CACHED_PREFIX=1
 
   read -r NODE_RANK NIC_NAME <<< "$(detect_node P_IPS P_IFS)" || true
   if [ -z "${NODE_RANK}" ]; then
@@ -108,6 +124,7 @@ if [[ "${ROLE}" == "pd-prefill" ]]; then
     --tool-call-parser glm47 \
     --host "${P_IPS[$NODE_RANK]}" \
     --port "${SERVER_PORT}" \
+    --trust-remote-code \
     --nnodes 2 \
     --node-rank "${NODE_RANK}" \
     --dist-init-addr "${P_DIST_INIT}" \
@@ -158,8 +175,11 @@ if [[ "${ROLE}" == "pd-decode" ]]; then
   export SGLANG_ENABLE_OVERLAP_PLAN_STREAM=1
   export SGLANG_ENABLE_SPEC_V2=1
   export DEEPEP_HCCL_BUFFSIZE=1600
-  export SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK=16
+  export SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK=16   # A3 实测脚本为 48
   export TASK_QUEUE_ENABLE=0
+  # ---- A3 实测脚本开启而 CI 用例注释的参数（定位时可按需打开）----
+  # export SGLANG_SPEC_ENABLE_OVERLAP_REFLOW=1
+  # export SGLANG_NPU_USE_MULTI_STREAM=1
 
   read -r NODE_RANK NIC_NAME <<< "$(detect_node D_IPS D_IFS)" || true
   if [ -z "${NODE_RANK}" ]; then
@@ -183,6 +203,7 @@ if [[ "${ROLE}" == "pd-decode" ]]; then
     --tool-call-parser glm47 \
     --host "${D_IPS[$NODE_RANK]}" \
     --port "${SERVER_PORT}" \
+    --trust-remote-code \
     --nnodes 2 \
     --node-rank "${NODE_RANK}" \
     --dist-init-addr "${D_DIST_INIT}" \
@@ -255,10 +276,26 @@ chmod +x launch_glm53_pcp_eplb.sh
 ```
 
 > 注：
-> 1. `P_IFS/D_IFS` 网卡名为默认值，执行前按实际环境修改；P 节点 61.47.19.68/69、D 节点 61.47.19.70/71；
+> 1. `P_IFS/D_IFS` 网卡名为默认值，执行前按实际环境修改（A3 实测环境为 `enp196s0f0`）；P 节点 61.47.19.68/69、D 节点 61.47.19.70/71；
 > 2. 服务日志通过 `tee` 输出到脚本所在目录 `server_<role>.log`，三个角色各一份互不覆盖；
 > 3. 与 GLM-5.2 A5 版的差异：本场景 **无 DCP**（`--dcp-size`），改用 PCP（`--attn-cp-size 8 --enable-prefill-cp --cp-strategy interleave`）+ **EPLB**；`ASCEND_MF_TRANSFER_PROTOCOL` 为 `sdma`（非 device_urma），无 memfabric_hybrid 依赖；
 > 4. Decode 侧 EPLB `--eplb-rebalance-num-iterations 4000` 会在评测中段触发一次专家重平衡，观察精度波动时可先关注该时间点。
+
+### 与 A3 cpp-pcp 实测脚本的参数差异对照
+
+以 A3（GLM-5.2 本地实测通过版）为参照，本脚本与 CI 用例保持一致、未默认开启的项已按注释保留，定位时按需打开：
+
+| 参数 | A3 实测脚本 | 本脚本（CI 口径） | 说明 |
+|---|---|---|---|
+| `SGLANG_DISAGGREGATION_ALL_CP_RANKS_TRANSFER` | 开启 | 注释 | P 有 CP / D 无 CP 拓扑下 KV 传输需覆盖全部 CP rank，**与本场景拓扑相同，定位精度问题时的第一调整项** |
+| Prefill `SGLANG_ENABLE_SPEC_V2` / `SGLANG_ENABLE_OVERLAP_PLAN_STREAM` | 开启 | 注释 | A3 在 prefill 侧也开 |
+| Prefill `SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK` | 128 | 未设（默认） | A3 注释说明 native long-seq 路径在当前 deep_ep 构建 double-free，靠小 chunk 控制 dispatch 容量 |
+| Prefill `SGLANG_DISAGG_PREFILL_EARLY_SEND_CACHED_PREFIX` | 开启 | 注释 | |
+| Decode `SGLANG_DEEPEP_NUM_MAX_DISPATCH_TOKENS_PER_RANK` | 48 | 16 | |
+| Decode `SGLANG_SPEC_ENABLE_OVERLAP_REFLOW` / `SGLANG_NPU_USE_MULTI_STREAM` | 开启 | 注释 | |
+| `--trust-remote-code` / 系统级准备（CPU governor、sysctl、Ascend set_env.sh） | 有 | 已补齐 | 本脚本已加入 |
+| MF store 端口 | 24670 | 24666 | 框架默认值，两端口只要 P/D 一致且未被占用即可 |
+| Decode `--dp-size` / `--max-running-requests` / `cuda-graph-max-bs-decode` | 32 / 384 / 12 | 8 / 48 / 8 | CI 精度口径，勿改回压测配置 |
 
 ---
 
