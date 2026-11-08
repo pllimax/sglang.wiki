@@ -58,23 +58,28 @@ export SGLANG_DISAGGREGATION_WAITING_TIMEOUT=1200
 LOCAL_HOST1=$(hostname -I | awk '{print $1}')
 LOCAL_HOST2=$(hostname -I | awk '{print $2}')
 
-detect_node() {  # $1=ips数组名  $2=ifs数组名 -> 输出 "rank ifname" 或空
+nic_of_ip() {  # $1=ip -> 按本机IP反查网卡名（避免写死 eth0 报 unable to find address）
+  ip -o -4 addr show 2>/dev/null | awk -v ip="$1" '$4 ~ ip"/" {print $2; exit}'
+}
+
+detect_node() {  # $1=ips数组名 -> 输出 "rank ifname" 或空
   local -n _ips=$1
-  local -n _ifs=$2
   for i in "${!_ips[@]}"; do
-    if [[ "$LOCAL_HOST1" == "${_ips[$i]}" || "$LOCAL_HOST2" == "${_ips[$i]}" ]]; then
-      echo "${i} ${_ifs[$i]}"
+    if [[ "$LOCAL_HOST1" == "${_ips[$i]}" ]]; then
+      echo "${i} $(nic_of_ip "${LOCAL_HOST1}")"
+      return 0
+    fi
+    if [[ "$LOCAL_HOST2" == "${_ips[$i]}" ]]; then
+      echo "${i} $(nic_of_ip "${LOCAL_HOST2}")"
       return 0
     fi
   done
   return 1
 }
 
-# 节点 IP 按实际环境填写；网卡名按实际环境修改
+# 节点 IP 按实际环境填写；网卡名由本机 IP 自动反查，无需手填
 P_IPS=( "61.47.19.68"  "61.47.19.69" )
-P_IFS=( "eth0"      "eth0" )
 D_IPS=( "61.47.19.70"  "61.47.19.71" )
-D_IFS=( "eth0"      "eth0" )
 P_MASTER="${P_IPS[0]}"
 D_MASTER="${D_IPS[0]}"
 P_DIST_INIT="${P_MASTER}:5567"
@@ -123,9 +128,13 @@ if [[ "${ROLE}" == "pd-prefill" ]]; then
   # export SGLANG_ENABLE_OVERLAP_PLAN_STREAM=1
   # export SGLANG_DISAGG_PREFILL_EARLY_SEND_CACHED_PREFIX=1
 
-  read -r NODE_RANK NIC_NAME <<< "$(detect_node P_IPS P_IFS)" || true
+  read -r NODE_RANK NIC_NAME <<< "$(detect_node P_IPS)" || true
   if [ -z "${NODE_RANK}" ]; then
     echo "ERROR: local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}] not in P_IPS=[${P_IPS[*]}]"
+    exit 1
+  fi
+  if [ -z "${NIC_NAME}" ]; then
+    echo "ERROR: failed to resolve NIC name for local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}]"
     exit 1
   fi
   export HCCL_SOCKET_IFNAME="${NIC_NAME}"
@@ -202,9 +211,13 @@ if [[ "${ROLE}" == "pd-decode" ]]; then
   # export SGLANG_SPEC_ENABLE_OVERLAP_REFLOW=1
   # export SGLANG_NPU_USE_MULTI_STREAM=1
 
-  read -r NODE_RANK NIC_NAME <<< "$(detect_node D_IPS D_IFS)" || true
+  read -r NODE_RANK NIC_NAME <<< "$(detect_node D_IPS)" || true
   if [ -z "${NODE_RANK}" ]; then
     echo "ERROR: local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}] not in D_IPS=[${D_IPS[*]}]"
+    exit 1
+  fi
+  if [ -z "${NIC_NAME}" ]; then
+    echo "ERROR: failed to resolve NIC name for local IPs [${LOCAL_HOST1} ${LOCAL_HOST2}]"
     exit 1
   fi
   export HCCL_SOCKET_IFNAME="${NIC_NAME}"
@@ -295,7 +308,7 @@ chmod +x launch_glm53_pcp_eplb.sh
 ```
 
 > 注：
-> 1. `P_IFS/D_IFS` 网卡名为默认值，执行前按实际环境修改（A3 实测环境为 `enp196s0f0`）；P 节点 61.47.19.68/69、D 节点 61.47.19.70/71；
+> 1. `HCCL_SOCKET_IFNAME/GLOO_SOCKET_IFNAME` 由本机 IP 自动反查网卡名（`ip -o -4 addr show`），无需手填；P 节点 61.47.19.68/69、D 节点 61.47.19.70/71；
 > 2. 服务日志通过 `tee` 输出到脚本所在目录 `server_<role>.log`，三个角色各一份互不覆盖；
 > 3. 与 GLM-5.2 A5 版的差异：本场景 **无 DCP**（`--dcp-size`），改用 PCP（`--attn-cp-size 8 --enable-prefill-cp --cp-strategy interleave`）+ **EPLB**；`ASCEND_MF_TRANSFER_PROTOCOL` 为 `sdma`（非 device_urma），无 memfabric_hybrid 依赖；
 > 4. Decode 侧 EPLB `--eplb-rebalance-num-iterations 4000` 会在评测中段触发一次专家重平衡，观察精度波动时可先关注该时间点。
