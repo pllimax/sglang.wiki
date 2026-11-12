@@ -147,7 +147,7 @@
 | Qwen 系 | Qwen/Qwen2-0.5B-Instruct、Qwen/Qwen2.5-7B-Instruct、RedHatAI/Qwen2.5-0.5B-Instruct-quantized.w8a8、Qwen/Qwen3-0.6B、Qwen/Qwen3-30B-A3B-w8a8、Qwen/Qwen3-VL-8B-Thinking、Qwen/Qwen3-a3B_eagle3、Qwen/Qwen3.5-0.8B、Qwen/Qwen3.5-35B-A3B、Qwen/Qwen3.5-122B-A10B、Eco-Tech/Qwen3.5-397B-A17B-w4a8-mtp、Qwen/Qwen3.6-27B、Eco-Tech/Qwen3.6-27B-w8a8、Qwen/Qwen3.6-35B-A3B |
 | 其他 | meta-llama/Llama-3.1-8B-Instruct、meta-llama/Llama-3.2-1B-Instruct、openai/gpt-oss-20b、nvidia/llama-3.1-nemoguard-8b-topic-control、pbevan11/llama-3.1-8b-ocr-correction、philschmid/code-llama-3-1-8b-text-to-sql-lora、工具对比类 1 条 |
 
-两池差异：**752T 独有** Qwen3.5-122B-A10B（4P 长输出压测）；**560T 独有** GLM-4.7-Flash、GLM-5.2、DeepSeek-V3.2、MiniMax-M2.5 系、Qwen3-VL 全系、Qwen3-Next-80B、Qwen3.5-9B/27B、Qwen3-32B/8B 等（功能+精度场景为主）。
+两池差异：**752T 独有** Qwen3.5-122B-A10B（4P 长输出压测）；**560T 独有** 18 个模型标识：GLM-4.7-Flash、deepseek_v3_2、MiniMax-M2.5 系（w8a8-QuaRot / eagle）、Qwen3-VL-8B-Instruct 与 Qwen3-VL-30B-A3B（Instruct/Thinking）、Qwen3-Next-80B（含 vllm-ascend W8A8 版）、Qwen3.5-9B/27B、Qwen3-32B/8B-W8A8、Qwen3-30B-A3B（2507 版 / vllm-ascend W8A8 版）、Eagle3-Qwen3-8B-zh / 32B-zh、aleoyang/Qwen3-32B-w8a8-MindIE（功能+精度场景为主）。注意 ZhipuAI/GLM-5.2、Qwen3-VL-8B-Thinking 两池均有，不属于 560T 独有。
 
 ### 4.3 三条流水线全部用例涉及的模型（不区分 runner）
 
@@ -162,7 +162,7 @@
 | Qwen VLM / 投机解码（7） | Qwen/Qwen3-VL-8B-Instruct、Qwen/Qwen3-VL-8B-Thinking、Qwen/Qwen3-VL-30B-A3B-Instruct、Qwen/Qwen3-VL-30B-A3B-Thinking、Qwen/Eagle3-Qwen3-8B-zh、Zjcxy-SmartAI/Eagle3-Qwen3-32B-zh、Qwen/Qwen3-a3B_eagle3 |
 | 其他（7） | meta-llama/Llama-3.1-8B-Instruct、meta-llama/Llama-3.2-1B-Instruct、openai/gpt-oss-20b、nvidia/llama-3.1-nemoguard-8b-topic-control、pbevan11/llama-3.1-8b-ocr-correction、philschmid/code-llama-3-1-8b-text-to-sql-lora、工具对比类 1 条（模型由外部参数指定） |
 
-仅 main 分支涉及的模型：GLM-5.3-w8a8、DeepSeek-V4-Pro-0813-w4a8、Kimi-K3-DSpark、Kimi-K3-W4A8、ZhipuAI/GLM-5.2、Qwen3.6-35B-A3B-FP8、deepseek-ai/DeepSeek-V4-Flash-0731、Qwen2.5-7B-Instruct、Llama-3.2-1B-Instruct 等；仅 Ascend 分支涉及：GLM-5.1/5.2 系、Kimi-K2.6 及 eagle3、MiniMax-M2.5 系、Qwen3-VL 全系、Qwen3-Next-80B、GLM-4.5/4.7-Flash 等。
+分支差异（按模型标识集合严格划分）：**仅 main 分支涉及 5 个**——Eco-Tech/GLM-5.3-w8a8、Eco-Tech/DeepSeek-V4-Pro-0813-w4a8、ZhipuAI/GLM-5.2、Qwen/Qwen3.6-35B-A3B-FP8、deepseek-ai/DeepSeek-V4-Flash-0731；**两分支共有 12 个**——含 Kimi-K3-DSpark、Kimi-K3-W4A8、Qwen2.5-7B-Instruct、Moonlight-16B-A3B-Instruct、DeepSeek-V4-Flash-0731-w8a8、Qwen3.5-397B、Qwen3.6-27B（含 w8a8）、Qwen3.6-35B-A3B、Qwen3.5-0.8B、yzgjhdxf/GLM-5-top64-pruned-gsm8k 及工具对比类；**其余 42 个仅 Ascend 分支涉及**——GLM-5.1/5.2 系、Kimi-K2.6 及 eagle3、MiniMax-M2.5 系、Qwen3-VL 全系、Qwen3-Next-80B、GLM-4.5/4.7-Flash、Llama 系列、gpt-oss-20b 等。
 
 ---
 
@@ -217,7 +217,7 @@
 |---|---|---|---|
 | 12 | test_npu_qwen3_5_122b_4p_in2k_out32k | Qwen/Qwen3.5-122B-A10B | full-perf-8（仅 Ascend full-test） |
 | 13 | test_npu_qwen3_5_35b_a3b_4p_in2k_out32k | Qwen/Qwen3.5-35B-A3B | full-perf-8（仅 Ascend full-test） |
-| 14-23 | test_npu_qwen3_5_397b_w4a8_8p_*（10 条：in128k/in16k/in3k5/in64k × out1k、20ms/50ms、prefix90） | Eco-Tech/Qwen3.5-397B-A17B-w4a8-mtp | 9 条 full-perf-16（仅 Ascend full-test）；1 条（in3k5_out1k5_50ms）同时在 full-perf-16、nightly-perf-16、base-c-perf-16 → **三条流水线都跑** |
+| 14-23 | test_npu_qwen3_5_397b_w4a8_8p_*（10 条：in128k/in16k/in64k × out1k（20ms/50ms/prefix90）+ in3k5_out1k5（20ms/50ms）） | Eco-Tech/Qwen3.5-397B-A17B-w4a8-mtp | 9 条仅在 full-perf-16（仅 Ascend full-test）；in3k5_out1k5_50ms 注册在 base-c-perf-16 + nightly-perf-16（**不在** full-perf-16）→ **三条流水线都跑** |
 | 24 | test_npu_qwen3_6_27b_1p_in64k_out1k_prefix90_50ms | Qwen/Qwen3.6-27B | full-perf-2（仅 Ascend full-test） |
 | 25 | test_npu_qwen3_6_27b_1p_in1024x1024_30_out1024_50ms | Qwen/Qwen3.6-27B | base-c-perf-2 + nightly-perf-2 → **三条流水线都跑** |
 | 26 | test_npu_qwen3_6_27b_1p_in1080p_30_out256_50ms | Qwen/Qwen3.6-27B | nightly-perf-2 → full-test + main nightly |
@@ -243,7 +243,7 @@
 | 41 | test_npu_cp_vs_nocp_ttft | vllm-ascend/DeepSeek-V3.2-W8A8 | 多机POC（仅 Ascend full-test），CP 开/关对比 TTFT |
 | 42 | test_npu_bucket_adjust_interval_secs_concurrency | Howeee/DeepSeek-R1-0528-w8a8 | 多机POC（仅 Ascend full-test），bucket 调度间隔与并发 |
 
-42 条按执行位置汇总：**仅 Ascend full-test 27 条**（GLM 多机 11、Qwen3.5-397B 9、full-perf 专有单机 5、DeepSeek 多机工具类 2）、**Ascend full-test + main nightly 11 条**（含 main 侧 CANN9.10 专用套件 1 条）、**三条流水线都执行 4 条**（Qwen3.5-397B in3k5_out1k5、Qwen3.6-27B-w8a8 in64k、Qwen3.6-35B in64k_prefix90、Qwen3.6-27B 全分辨率多模态）。
+42 条按执行位置汇总：**仅 Ascend full-test 28 条**（GLM 多机 11、Qwen3.5-397B 9、full-perf 专有单机 6（122B/35B-A3B 长输出 2、27B in64k 1、35B-A3B 全分辨率 2、35B-A3B 984K 超长上下文 1）、DeepSeek 多机工具类 2）、**Ascend full-test + main nightly 10 条**（nightly-perf-2 常规 7 + nightly-perf-4 2 + DeepSeek-V4-Flash 16 卡 1，其中 main 侧 CANN9.10 专用套件 1 条）、**三条流水线都执行 4 条**（Qwen3.5-397B in3k5_out1k5、Qwen3.6-27B-w8a8 in64k、Qwen3.6-35B in64k_prefix90、Qwen3.6-27B 全分辨率多模态）。
 
 ---
 
