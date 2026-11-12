@@ -121,10 +121,11 @@
 
 ## ④ 按 runner 资源池维度统计模型
 
-资源池划分（用户口径）：
+资源池划分（用户口径，补充多机实际执行资源）：
 - **560T 池** = runner `linux-aarch64-a3-x` / `linux-aarch64-a3-x-`（基础功能+部分精度）∪ `linux-aarch64-a3-800i-x`（精度）
-- **752T 池** = runner `linux-aarch64-a3-x` / `linux-aarch64-a3-x-` ∪ `linux-aarch64-a3-800t-x`（性能）
-- 不计入：`ubuntu-latest`、`linux-amd64-a5-4`（A5 精度）、`linux-amd64-cpu-4/8`（多机调度）
+- **752T 池** = runner `linux-aarch64-a3-x` / `linux-aarch64-a3-x-` ∪ `linux-aarch64-a3-800t-x`（性能）∪ **多机 matrix 用例**
+- **多机归属说明**：`linux-amd64-cpu-4/8` 只负责多机任务调度，实际测试在 A3 多机资源上执行，因此这些用例及其模型归入 **752T**，不再因调度 runner 是 CPU 而排除。
+- 不计入：`ubuntu-latest`、`linux-amd64-a5-4`（A5 精度）。
 
 ### 560T 资源池涉及的模型（423 条用例）
 
@@ -137,21 +138,23 @@
 | Qwen VLM / 投机 | Qwen/Qwen3-VL-8B-Instruct、Qwen/Qwen3-VL-8B-Thinking、Qwen/Qwen3-VL-30B-A3B-Instruct、Qwen/Qwen3-VL-30B-A3B-Thinking、Qwen/Eagle3-Qwen3-8B-zh、Zjcxy-SmartAI/Eagle3-Qwen3-32B-zh、Qwen/Qwen3-a3B_eagle3 |
 | 其他 | meta-llama/Llama-3.1-8B-Instruct、meta-llama/Llama-3.2-1B-Instruct、openai/gpt-oss-20b、nvidia/llama-3.1-nemoguard-8b-topic-control、pbevan11/llama-3.1-8b-ocr-correction、philschmid/code-llama-3-1-8b-text-to-sql-lora、工具对比类 1 条（模型由外部参数指定） |
 
-### 752T 资源池涉及的模型（412 条用例）
+### 752T 资源池涉及的模型（436 条用例：412 条单机 + 24 条多机）
 
 | 类别 | 模型 |
 |---|---|
-| DeepSeek 系 | Eco-Tech/DeepSeek-V4-Flash-0731-w8a8、vllm-ascend/DeepSeek-V2-Lite-W8A8 |
-| Kimi / Moonlight 系 | Eco-Tech/Kimi-K2.6-w4a8、moonshotai/Moonlight-16B-A3B-Instruct、iridiumine/MiMo-V2-Flash-W8A8 |
-| GLM 系 | THUDM/GLM-4.5、ZhipuAI/GLM-5.2、yzgjhdxf/GLM-5-top64-pruned-gsm8k |
+| DeepSeek 系 | Eco-Tech/DeepSeek-V4-Flash-0731-w8a8、**Eco-Tech/DeepSeek-V4-Pro-0813-w4a8（多机）**、**Howeee/DeepSeek-R1-0528-w8a8（多机）**、vllm-ascend/DeepSeek-V2-Lite-W8A8、**vllm-ascend/DeepSeek-V3.2-W8A8（多机）** |
+| Kimi / Moonlight 系 | Eco-Tech/Kimi-K2.6-w4a8（单机+多机）、**lightseekorg/kimi-k2.6-eagle3（多机）**、**RadixArk/Kimi-K3-DSpark（多机）**、**sgl-npu/Kimi-K3-W4A8（多机）**、moonshotai/Moonlight-16B-A3B-Instruct、iridiumine/MiMo-V2-Flash-W8A8 |
+| GLM 系 | THUDM/GLM-4.5、ZhipuAI/GLM-5.2、**Eco-Tech/GLM-5.1-w4a8（多机）**、**Eco-Tech/GLM-5.2-w4a8（多机）**、**Eco-Tech/GLM-5.2-w8a8（多机）**、**Eco-Tech/GLM-5.3-w8a8（多机）**、yzgjhdxf/GLM-5-top64-pruned-gsm8k |
 | Qwen 系 | Qwen/Qwen2-0.5B-Instruct、Qwen/Qwen2.5-7B-Instruct、RedHatAI/Qwen2.5-0.5B-Instruct-quantized.w8a8、Qwen/Qwen3-0.6B、Qwen/Qwen3-30B-A3B-w8a8、Qwen/Qwen3-VL-8B-Thinking、Qwen/Qwen3-a3B_eagle3、Qwen/Qwen3.5-0.8B、Qwen/Qwen3.5-35B-A3B、Qwen/Qwen3.5-122B-A10B、Eco-Tech/Qwen3.5-397B-A17B-w4a8-mtp、Qwen/Qwen3.6-27B、Eco-Tech/Qwen3.6-27B-w8a8、Qwen/Qwen3.6-35B-A3B |
 | 其他 | meta-llama/Llama-3.1-8B-Instruct、meta-llama/Llama-3.2-1B-Instruct、openai/gpt-oss-20b、nvidia/llama-3.1-nemoguard-8b-topic-control、pbevan11/llama-3.1-8b-ocr-correction、philschmid/code-llama-3-1-8b-text-to-sql-lora、工具对比类 1 条 |
 
-两池差异：**752T 独有** Qwen3.5-122B-A10B（4P 长输出压测）；**560T 独有** 18 个模型标识：GLM-4.7-Flash、deepseek_v3_2、MiniMax-M2.5 系（w8a8-QuaRot / eagle）、Qwen3-VL-8B-Instruct 与 Qwen3-VL-30B-A3B（Instruct/Thinking）、Qwen3-Next-80B（含 vllm-ascend W8A8 版）、Qwen3.5-9B/27B、Qwen3-32B/8B-W8A8、Qwen3-30B-A3B（2507 版 / vllm-ascend W8A8 版）、Eagle3-Qwen3-8B-zh / 32B-zh、aleoyang/Qwen3-32B-w8a8-MindIE（功能+精度场景为主）。注意 ZhipuAI/GLM-5.2、Qwen3-VL-8B-Thinking 两池均有，不属于 560T 独有。
+多机调度补充：main nightly 10 条与 Ascend full-test 15 条多机 matrix 用例中，`test_npu_kimi_k3_w4a8_32p_gpqa` 为两边共有，按文件路径去重后为 **24 条**，涉及 **12 个模型标识**。其中 DeepSeek-V4-Flash-0731-w8a8、Kimi-K2.6-w4a8 原本已由单机的 752T 用例覆盖，其余 **10 个模型标识为本次新并入 752T**。
+
+两池差异：**752T 独有 11 个模型标识**——单机的 Qwen3.5-122B-A10B，以及本次随多机并入的 DeepSeek-V4-Pro-0813-w4a8、DeepSeek-R1-0528-w8a8、DeepSeek-V3.2-W8A8、GLM-5.1-w4a8、GLM-5.2-w4a8、GLM-5.2-w8a8、GLM-5.3-w8a8、Kimi-K2.6-eagle3、Kimi-K3-DSpark、Kimi-K3-W4A8；**560T 独有仍为 18 个模型标识**：GLM-4.7-Flash、deepseek_v3_2、MiniMax-M2.5 系（w8a8-QuaRot / eagle）、Qwen3-VL-8B-Instruct 与 Qwen3-VL-30B-A3B（Instruct/Thinking）、Qwen3-Next-80B（含 vllm-ascend W8A8 版）、Qwen3.5-9B/27B、Qwen3-32B/8B-W8A8、Qwen3-30B-A3B（2507 版 / vllm-ascend W8A8 版）、Eagle3-Qwen3-8B-zh / 32B-zh、aleoyang/Qwen3-32B-w8a8-MindIE（功能+精度场景为主）。注意 ZhipuAI/GLM-5.2、Qwen3-VL-8B-Thinking 两池均有，不属于 560T 独有。
 
 ### 4.3 三条流水线全部用例涉及的模型（不区分 runner）
 
-口径：main PR NPU 45 + main nightly NPU 61（去重后 74 条）+ Ascend full-test 463 条，共 537 条用例，提取出 **59 个模型标识**：
+口径：main PR NPU 45 + main nightly NPU 61（去重后 74 条）+ Ascend full-test 463 条，共 537 条用例，提取出 **59 个模型标识**。统计包含全部多机 matrix 用例，不因其调度 runner 为 `linux-amd64-cpu-4/8` 而排除；多机用例与单机用例按文件路径去重：
 
 | 类别 | 模型 |
 |---|---|
@@ -161,6 +164,14 @@
 | Qwen 文本系（21） | Qwen/Qwen2-0.5B-Instruct、Qwen/Qwen2.5-7B-Instruct、RedHatAI/Qwen2.5-0.5B-Instruct-quantized.w8a8、Qwen/Qwen3-0.6B、Qwen/Qwen3-8B-W8A8、Qwen/Qwen3-32B、Qwen/Qwen3-30B-A3B-Instruct-2507、Qwen/Qwen3-30B-A3B-w8a8、vllm-ascend/Qwen3-30B-A3B-W8A8、Qwen/Qwen3-Next-80B-A3B-Instruct、vllm-ascend/Qwen3-Next-80B-A3B-Instruct-W8A8、Qwen/Qwen3.5-0.8B、Qwen/Qwen3.5-9B、Qwen/Qwen3.5-27B、Qwen/Qwen3.5-35B-A3B、Qwen/Qwen3.5-122B-A10B、Eco-Tech/Qwen3.5-397B-A17B-w4a8-mtp、Qwen/Qwen3.6-27B、Eco-Tech/Qwen3.6-27B-w8a8、Qwen/Qwen3.6-35B-A3B、Qwen/Qwen3.6-35B-A3B-FP8 |
 | Qwen VLM / 投机解码（7） | Qwen/Qwen3-VL-8B-Instruct、Qwen/Qwen3-VL-8B-Thinking、Qwen/Qwen3-VL-30B-A3B-Instruct、Qwen/Qwen3-VL-30B-A3B-Thinking、Qwen/Eagle3-Qwen3-8B-zh、Zjcxy-SmartAI/Eagle3-Qwen3-32B-zh、Qwen/Qwen3-a3B_eagle3 |
 | 其他（7） | meta-llama/Llama-3.1-8B-Instruct、meta-llama/Llama-3.2-1B-Instruct、openai/gpt-oss-20b、nvidia/llama-3.1-nemoguard-8b-topic-control、pbevan11/llama-3.1-8b-ocr-correction、philschmid/code-llama-3-1-8b-text-to-sql-lora、工具对比类 1 条（模型由外部参数指定） |
+
+其中，**多机调度涉及 12 个模型标识**，均已包含在上表 59 个模型标识中，不额外重复计数：
+
+| 多机模型类别 | 模型 |
+|---|---|
+| DeepSeek 系（4） | Eco-Tech/DeepSeek-V4-Flash-0731-w8a8、Eco-Tech/DeepSeek-V4-Pro-0813-w4a8、Howeee/DeepSeek-R1-0528-w8a8、vllm-ascend/DeepSeek-V3.2-W8A8 |
+| GLM 系（4） | Eco-Tech/GLM-5.1-w4a8、Eco-Tech/GLM-5.2-w4a8、Eco-Tech/GLM-5.2-w8a8、Eco-Tech/GLM-5.3-w8a8 |
+| Kimi 系（4） | Eco-Tech/Kimi-K2.6-w4a8、lightseekorg/kimi-k2.6-eagle3、RadixArk/Kimi-K3-DSpark、sgl-npu/Kimi-K3-W4A8 |
 
 分支差异（按模型标识集合严格划分）：**仅 main 分支涉及 5 个**——Eco-Tech/GLM-5.3-w8a8、Eco-Tech/DeepSeek-V4-Pro-0813-w4a8、ZhipuAI/GLM-5.2、Qwen/Qwen3.6-35B-A3B-FP8、deepseek-ai/DeepSeek-V4-Flash-0731；**两分支共有 12 个**——含 Kimi-K3-DSpark、Kimi-K3-W4A8、Qwen2.5-7B-Instruct、Moonlight-16B-A3B-Instruct、DeepSeek-V4-Flash-0731-w8a8、Qwen3.5-397B、Qwen3.6-27B（含 w8a8）、Qwen3.6-35B-A3B、Qwen3.5-0.8B、yzgjhdxf/GLM-5-top64-pruned-gsm8k 及工具对比类；**其余 42 个仅 Ascend 分支涉及**——GLM-5.1/5.2 系、Kimi-K2.6 及 eagle3、MiniMax-M2.5 系、Qwen3-VL 全系、Qwen3-Next-80B、GLM-4.5/4.7-Flash、Llama 系列、gpt-oss-20b 等。
 
