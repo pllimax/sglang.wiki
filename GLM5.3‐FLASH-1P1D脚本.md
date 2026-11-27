@@ -89,6 +89,8 @@ if [[ "$LOCAL_HOST1" == "$PREFILL_IP" || "$LOCAL_HOST2" == "$PREFILL_IP" ]]; the
     export DEEP_NORMAL_MODE_USE_INT8_QUANT=1
     export HCCL_IF_BASE_PORT=61000
 
+    # export ENABLE_PROFILING=1
+
     python3 -m sglang.launch_server \
         --model-path $MODEL_PATH \
         --speculative-draft-model-path $MODEL_PATH \
@@ -97,8 +99,6 @@ if [[ "$LOCAL_HOST1" == "$PREFILL_IP" || "$LOCAL_HOST2" == "$PREFILL_IP" ]]; the
         --speculative-eagle-topk 1 \
         --speculative-num-draft-tokens 5 \
         --quantization modelslim \
-        --kv-cache-dtype int8 \
-        --indexer-kv-cache-dtype int8 \
         --device npu \
         --disaggregation-mode prefill \
         --disaggregation-bootstrap-port ${BOOTSTRAP_PORT} \
@@ -108,11 +108,8 @@ if [[ "$LOCAL_HOST1" == "$PREFILL_IP" || "$LOCAL_HOST2" == "$PREFILL_IP" ]]; the
         --trust-remote-code \
         --enable-multimodal \
         --served-model-name GLM-NEXT \
-        --tp-size 8 \
-        --pp-size 2 \
-        --enable-prefill-cp \
-        --cp-strategy interleave \
-        --attn-cp-size 8 \
+        --tp-size 16 \
+        --pp-size 1 \
         --nnodes 1 \
         --moe-a2a-backend deepep \
         --deepep-mode normal \
@@ -169,7 +166,7 @@ elif [[ "$LOCAL_HOST1" == "$DECODE_IP" || "$LOCAL_HOST2" == "$DECODE_IP" ]]; the
         --mem-fraction-static 0.80 \
         --page-size 128 \
         --max-running-requests 64 \
-        --cuda-graph-max-bs-decode 16 \
+        --cuda-graph-bs-decode 1 2 3 4 \
         --watchdog-timeout 9000 \
         --mamba-track-interval 512 \
         --enable-hierarchical-cache \
