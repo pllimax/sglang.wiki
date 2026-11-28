@@ -160,8 +160,8 @@ elif [[ "$LOCAL_HOST1" == "$DECODE_IP" || "$LOCAL_HOST2" == "$DECODE_IP" ]]; the
         --pp-size 1 \
         --attn-dp-size 16 \
         --nnodes 1 \
-        --moe-a2a-backend deepep \
-        --deepep-mode low_latency \
+        --moe-a2a-backend ascend_ops \
+        --moe-ascend-ops-config '{"prefill": "alltoallv", "decode": "low_latency"}' \
         --load-balance-method round_robin \
         --mem-fraction-static 0.80 \
         --page-size 128 \
