@@ -111,8 +111,8 @@ if [[ "$LOCAL_HOST1" == "$PREFILL_IP" || "$LOCAL_HOST2" == "$PREFILL_IP" ]]; the
         --tp-size 16 \
         --pp-size 1 \
         --nnodes 1 \
-        --moe-a2a-backend deepep \
-        --deepep-mode normal \
+        --moe-a2a-backend ascend_ops \
+        --moe-ascend-ops-config '{"prefill": "alltoallv", "decode": "low_latency"}' \
         --load-balance-method round_robin \
         --mem-fraction-static 0.78 \
         --page-size 128 \
