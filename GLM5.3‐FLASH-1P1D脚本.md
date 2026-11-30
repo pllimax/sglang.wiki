@@ -15,8 +15,8 @@ MODEL_PATH=/home/weights/GLM-5.3-Flash-W8A8-0907
 
 # Usage: bash pd_w8a8_92_mooncake.sh [server|router]
 # Node IPs
-PREFILL_IP='61.47.19.70'
-DECODE_IP='61.47.19.71'
+PREFILL_IP='61.47.19.75'
+DECODE_IP='61.47.19.76'
 PREFILL_PORT=8810
 DECODE_PORT=8811
 BOOTSTRAP_PORT=8998
@@ -29,7 +29,7 @@ LOCAL_HOST2=$(hostname -I | awk -F ' ' '{print $2}')
 echo "LOCAL_HOST1=${LOCAL_HOST1} LOCAL_HOST2=${LOCAL_HOST2}"
 
 # Common environment variables
-export PYTHONPATH=/home/c00931237/glm_5_3_flash/glmx/python:$PYTHONPATH
+#export PYTHONPATH=/home/c00931237/glm_5_3_flash/glmx/python:$PYTHONPATH
 
 export SGLANG_ENABLE_OVERLAP_PLAN_STREAM=1
 export SGLANG_OPT_USE_TILELANG_MHC_PRE=False
@@ -47,7 +47,7 @@ MOONCAKE_PACKAGE_DIR="$(python3 -c 'import pathlib,mooncake; print(pathlib.Path(
 MEMFABRIC_PACKAGE_DIR="$(python3 -c 'import pathlib,memfabric_hybrid; print(pathlib.Path(memfabric_hybrid.__file__).parent)' | tail -1)"
 export LD_LIBRARY_PATH="$MEMFABRIC_PACKAGE_DIR/lib:$MOONCAKE_PACKAGE_DIR${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export MC_USE_TENT=1
-export MC_TENT_CONF="/home/c00931237/memfabric_tent.json"
+export MC_TENT_CONF="/home/y30082119/glm5.3-flash-long-test/memfabric_tent.json"
 export MF_PROTOCOL=device_sdma
 export MF_TRANSFER_TIMEOUT=10000
 export ENABLE_ASCEND_TRANSFER_WITH_MOONCAKE=true
@@ -58,24 +58,6 @@ unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY all_proxy ALL_PROXY
 export no_proxy=127.0.0.1,localhost,${PREFILL_IP},${DECODE_IP},${no_proxy:-}
 
 # Router
-if [[ "${1:-server}" == "router" ]]; then
-    if [[ "$LOCAL_HOST1" != "$PREFILL_IP" && "$LOCAL_HOST2" != "$PREFILL_IP" ]]; then
-        echo "ERROR: Start router on ${PREFILL_IP}"
-        exit 1
-    fi
-    exec python3 -m sglang_router.launch_router \
-        --host "${ROUTER_HOST}" --port "${ROUTER_PORT}" \
-        --pd-disaggregation \
-        --prefill "http://${PREFILL_IP}:${PREFILL_PORT}" "${BOOTSTRAP_PORT}" \
-        --decode "http://${DECODE_IP}:${DECODE_PORT}" \
-        --policy round_robin \
-        --worker-startup-timeout-secs 3600 \
-        --request-timeout-secs 7200 \
-        --disable-retries
-elif [[ "${1:-server}" != "server" ]]; then
-    echo "Usage: bash $0 [server|router]"
-    exit 1
-fi
 
 # Launch on matched node
 if [[ "$LOCAL_HOST1" == "$PREFILL_IP" || "$LOCAL_HOST2" == "$PREFILL_IP" ]]; then
@@ -121,8 +103,16 @@ if [[ "$LOCAL_HOST1" == "$PREFILL_IP" || "$LOCAL_HOST2" == "$PREFILL_IP" ]]; the
         --max-prefill-tokens 16384 \
         --watchdog-timeout 9000 \
         --mamba-track-interval 512 \
-        --disable-radix-cache \
-        --host ${PREFILL_IP} --port ${PREFILL_PORT}
+        --enable-hierarchical-cache \
+        --hicache-io-backend kernel_ascend \
+        --hicache-ratio 1.5 \
+        --hicache-write-policy write_through \
+	--hicache-mem-layout page_first \
+        --enable-cache-report \
+        --host 61.47.19.75 --port 30000 \
+	--kv-cache-dtype int8 \
+	--indexer-kv-cache-dtype int8 \
+    	2>&1 | tee sglang_server_prefil_$(date +%Y%m%d_%H%M%S).log
         # --moe-dense-tp 1 \
 
 elif [[ "$LOCAL_HOST1" == "$DECODE_IP" || "$LOCAL_HOST2" == "$DECODE_IP" ]]; then
@@ -169,10 +159,8 @@ elif [[ "$LOCAL_HOST1" == "$DECODE_IP" || "$LOCAL_HOST2" == "$DECODE_IP" ]]; the
         --cuda-graph-bs-decode 1 2 3 4 \
         --watchdog-timeout 9000 \
         --mamba-track-interval 512 \
-        --enable-hierarchical-cache \
-        --hicache-io-backend kernel_ascend \
-        --hicache-mem-layout page_first \
-        --host ${DECODE_IP} --port ${DECODE_PORT}
+        --host 61.47.19.76 --port 30000 \
+	2>&1 | tee sglang_server_decode_$(date +%Y%m%d_%H%M%S).log
 
 else
     echo "ERROR: Local IP (${LOCAL_HOST1}/${LOCAL_HOST2}) does not match prefill (${PREFILL_IP}) or decode (${DECODE_IP})"
